@@ -36,6 +36,6 @@ python -m baseline.aggregated_features_baseline.create_embeddings --data-dir dat
 
 ### 5. Run baseline: 
 ```bash
-python -m training_pipeline.train --data-dir data --embeddings-dir embeddings --tasks churn propensity_category propensity_sku --log-name <my_experiment> --accelerator gpu --devices 0 --disable-relevant-clients-check
+python -m training_pipeline.train --data-dir data --embeddings-dir embeddings --tasks churn propensity_category propensity_sku --log-name baseline-test --accelerator gpu --devices 0 --disable-relevant-clients-check
 ```
 
