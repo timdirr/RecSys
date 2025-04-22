@@ -1,0 +1,22 @@
+{"obj": {"type": "AssignString", "path": ["sys", "name"], "value": "baseline-test:churn"}, "version": 1, "at": 1745338115.3321514}
+{"obj": {"type": "AssignString", "path": ["sys", "description"], "value": ""}, "version": 2, "at": 1745338115.3321514}
+{"obj": {"type": "AssignString", "path": ["monitoring", "8141d020", "hostname"], "value": "DESKTOP-EG2I5L1"}, "version": 3, "at": 1745338115.3321514}
+{"obj": {"type": "AssignString", "path": ["sys", "hostname"], "value": "DESKTOP-EG2I5L1"}, "version": 4, "at": 1745338115.3321514}
+{"obj": {"type": "AssignString", "path": ["monitoring", "8141d020", "pid"], "value": "31232"}, "version": 5, "at": 1745338115.3321514}
+{"obj": {"type": "AssignString", "path": ["monitoring", "8141d020", "tid"], "value": "18424"}, "version": 6, "at": 1745338115.3321514}
+{"obj": {"type": "AssignBool", "path": ["sys", "failed"], "value": false}, "version": 7, "at": 1745338115.3321514}
+{"obj": {"type": "ClearStringLog", "path": ["monitoring", "8141d020", "stdout"]}, "version": 8, "at": 1745338115.3326504}
+{"obj": {"type": "ClearStringLog", "path": ["monitoring", "8141d020", "stderr"]}, "version": 9, "at": 1745338115.3326504}
+{"obj": {"type": "AssignString", "path": ["source_code", "entrypoint"], "value": "train.py"}, "version": 10, "at": 1745338115.3331513}
+{"obj": {"type": "UploadFileSet", "path": ["source_code", "files"], "file_globs": ["C:\\Users\\Tim\\Desktop\\Repos\\Uni\\RecSys\\group\\RecSys Group 41\\training_pipeline\\train.py"], "reset": "False"}, "version": 11, "at": 1745338115.3331513}
+{"obj": {"type": "UploadFile", "path": ["source_code", "diff"], "ext": "patch", "file_path": null, "tmp_file_name": "source_code_diff-1745338115.399272-2025-04-22_18.08.35.399272.patch", "clean_after_upload": false}, "version": 12, "at": 1745338115.399773}
+{"obj": {"type": "ConfigFloatSeries", "path": ["monitoring", "8141d020", "cpu"], "min": 0.0, "max": 100.0, "unit": "%"}, "version": 13, "at": 1745338115.4387057}
+{"obj": {"type": "ClearFloatLog", "path": ["monitoring", "8141d020", "cpu"]}, "version": 14, "at": 1745338115.4387057}
+{"obj": {"type": "ConfigFloatSeries", "path": ["monitoring", "8141d020", "memory"], "min": 0.0, "max": 31.927959442138672, "unit": "GB"}, "version": 15, "at": 1745338115.4387057}
+{"obj": {"type": "ClearFloatLog", "path": ["monitoring", "8141d020", "memory"]}, "version": 16, "at": 1745338115.4387057}
+{"obj": {"type": "ConfigFloatSeries", "path": ["monitoring", "8141d020", "gpu"], "min": 0.0, "max": 100.0, "unit": "%"}, "version": 17, "at": 1745338115.4387057}
+{"obj": {"type": "ClearFloatLog", "path": ["monitoring", "8141d020", "gpu"]}, "version": 18, "at": 1745338115.4387057}
+{"obj": {"type": "ConfigFloatSeries", "path": ["monitoring", "8141d020", "gpu_memory"], "min": 0.0, "max": 10.0, "unit": "GB"}, "version": 19, "at": 1745338115.4387057}
+{"obj": {"type": "ClearFloatLog", "path": ["monitoring", "8141d020", "gpu_memory"]}, "version": 20, "at": 1745338115.440203}
+{"obj": {"type": "ConfigFloatSeries", "path": ["monitoring", "8141d020", "gpu_power"], "min": 0.0, "max": 320, "unit": "W"}, "version": 21, "at": 1745338115.440203}
+{"obj": {"type": "ClearFloatLog", "path": ["monitoring", "8141d020", "gpu_power"]}, "version": 22, "at": 1745338115.440203}
