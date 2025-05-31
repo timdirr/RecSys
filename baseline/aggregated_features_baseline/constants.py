@@ -9,6 +9,7 @@ class EventTypes(str, Enum):
     ADD_TO_CART = "add_to_cart"
     REMOVE_FROM_CART = "remove_from_cart"
     PAGE_VISIT = "page_visit"
+    MATRIX_FACTORIZATION = "matrix_factorization"
 
 
 EVENT_TYPE_TO_COLUMNS: Dict[EventTypes, List[str]] = {
@@ -17,6 +18,7 @@ EVENT_TYPE_TO_COLUMNS: Dict[EventTypes, List[str]] = {
     EventTypes.REMOVE_FROM_CART: ["sku", "category", "price"],
     EventTypes.PAGE_VISIT: ["url"],
     EventTypes.SEARCH_QUERY: [],
+    EventTypes.MATRIX_FACTORIZATION: [],
 }
 QUERY_COLUMN = "query"
 EMBEDDINGS_DTYPE = np.float16

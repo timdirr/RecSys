@@ -14,6 +14,7 @@ from data_utils.utils import (
 from data_utils.data_dir import DataDir
 from baseline.aggregated_features_baseline.features_aggregator import (
     FeaturesAggregator,
+    EnhancedFeaturesAggregator,
 )
 
 logging.basicConfig()
@@ -47,6 +48,8 @@ def create_embeddings(
     num_days: List[int],
     top_n: int,
     relevant_client_ids: np.ndarray,
+    use_matrix_factorization: bool = False,
+    embedding_size: int = 128,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Generate and merge user representation embeddings for specified event types.
@@ -61,19 +64,40 @@ def create_embeddings(
         Each time window will produce different set of features from aggregated events
         from defined period.
         top_n (int): Number of columns' top values to consider for aggregating events.
+        relevant_client_ids (np.ndarray): Array of client IDs to generate embeddings for.
+        use_matrix_factorization (bool): Whether to use enhanced features with matrix factorization.
+        embedding_size (int): Size of matrix factorization embeddings.
+    
 
     Returns:
         Tuple[np.ndarray, np.ndarray] : generated feature matrix and the list of all
         clients in two np.ndarray's.
     """
-    aggregator = FeaturesAggregator(
-        num_days=num_days,
-        top_n=top_n,
-        relevant_client_ids=relevant_client_ids,
-    )
+    # will use enhanced features with matrix factorization if specified
+    if use_matrix_factorization:
+        logger.info("Using enhanced features with matrix factorization")
+        aggregator = EnhancedFeaturesAggregator(
+            num_days=num_days,
+            top_n=top_n,
+            relevant_client_ids=relevant_client_ids,
+            embedding_size=embedding_size,
+        )
+    # else will use standard features aggregation
+    else:
+        aggregator = FeaturesAggregator(
+            num_days=num_days,
+            top_n=top_n,
+            relevant_client_ids=relevant_client_ids,
+        )
+
     for event_type in EVENT_TYPE_TO_COLUMNS.keys():
+        if event_type == "matrix_factorization":
+            # Skip matrix factorization event type as it is not a real event type / saved file
+            continue
+        
         logger.info("Generating features for %s event type", event_type.value)
         logger.info("Loading data...")
+
         event_df = load_with_properties(data_dir=data_dir, event_type=event_type.value)
         event_df["timestamp"] = pd.to_datetime(event_df.timestamp)
         logger.info("Generating features...")
@@ -116,6 +140,17 @@ def get_parser() -> argparse.ArgumentParser:
         default=10,
         help="Number of top column values to consider in feature generation",
     )
+    parser.add_argument(
+        "--use-matrix-factorization", 
+        action="store_true",
+        help="Use matrix factorization for enhancing embeddings"
+    )
+    parser.add_argument(
+        "--embedding-size",
+        type=int,
+        default=128,
+        help="Size of matrix factorization embeddings"
+    )
     return parser
 
 
@@ -125,11 +160,14 @@ def main(params):
     embeddings_dir = Path(params.embeddings_dir)
 
     relevant_client_ids = load_relevant_clients_ids(input_dir=data_dir.input_dir)
+
     client_ids, embeddings = create_embeddings(
         data_dir=data_dir,
         num_days=params.num_days,
         top_n=params.top_n,
         relevant_client_ids=relevant_client_ids,
+        use_matrix_factorization=params.use_matrix_factorization,
+        embedding_size=params.embedding_size,
     )
 
     save_embeddings(
