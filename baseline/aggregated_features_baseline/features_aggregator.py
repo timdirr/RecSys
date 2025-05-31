@@ -262,47 +262,29 @@ class EnhancedFeaturesAggregator(FeaturesAggregator):
         Merges features from all event types and enhances with matrix factorization.
         """
         # First create matrix factorization embeddings
-        self._generate_matrix_factorization_embeddings()
 
         # Then merge all features including MF features
         client_ids = []
         embeddings = []
 
-        mf_event_type = EventTypes.MATRIX_FACTORIZATION
-
         for client_id in tqdm(self._aggregated_features.keys()):
             client_ids.append(client_id)
             embeddings_for_client: List[np.ndarray] = []
-
-            # Get baseline features
             for event_type in EVENT_TYPE_TO_COLUMNS.keys():
-                if event_type == EventTypes.MATRIX_FACTORIZATION:
-                    continue
                 features = self._get_features(
                     client_id=client_id, event_type=event_type
                 )
                 embeddings_for_client.append(features)
-
-            # Add MF features if available
-            mf_features = self._get_features(
-                client_id=client_id, event_type=mf_event_type
-            )
-            embeddings_for_client.append(mf_features)
-
-            embedding_for_client: np.ndarray = np.concatenate(embeddings_for_client)
-            embeddings.append(embedding_for_client)
+            embeddings.append(np.concatenate(embeddings_for_client))
 
         return np.array(client_ids), np.array(embeddings)
 
-    def _generate_matrix_factorization_embeddings(self):
+    def generate_matrix_factorization_embeddings(self):
         """
         Generate matrix factorization embeddings using all collected events.
         """
         if not self.all_items:
             return  # No items to process
-
-        # Convert all items to a list to ensure stable indexing
-        all_item_ids = list(self.all_items)
 
         # Combine events with SKUs from different event types
         combined_events = []

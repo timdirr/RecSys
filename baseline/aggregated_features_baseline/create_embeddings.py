@@ -67,7 +67,7 @@ def create_embeddings(
         relevant_client_ids (np.ndarray): Array of client IDs to generate embeddings for.
         use_matrix_factorization (bool): Whether to use enhanced features with matrix factorization.
         embedding_size (int): Size of matrix factorization embeddings.
-    
+
 
     Returns:
         Tuple[np.ndarray, np.ndarray] : generated feature matrix and the list of all
@@ -94,7 +94,7 @@ def create_embeddings(
         if event_type == "matrix_factorization":
             # Skip matrix factorization event type as it is not a real event type / saved file
             continue
-        
+
         logger.info("Generating features for %s event type", event_type.value)
         logger.info("Loading data...")
 
@@ -107,6 +107,9 @@ def create_embeddings(
             df=event_df,
             columns=EVENT_TYPE_TO_COLUMNS[event_type],
         )
+
+    if use_matrix_factorization:
+        aggregator.generate_matrix_factorization_embeddings()
 
     logger.info("Merging features into embeddings")
     client_ids, embeddings = aggregator.merge_features()
@@ -141,7 +144,7 @@ def get_parser() -> argparse.ArgumentParser:
         help="Number of top column values to consider in feature generation",
     )
     parser.add_argument(
-        "--use-matrix-factorization", 
+        "--use-matrix-factorization",
         action="store_true",
         help="Use matrix factorization for enhancing embeddings"
     )
