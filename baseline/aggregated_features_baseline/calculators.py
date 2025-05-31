@@ -1,6 +1,8 @@
 import numpy as np
 import pandas as pd
 import re
+import logging
+import time
 
 from abc import ABC, abstractmethod, abstractproperty
 from datetime import timedelta
@@ -10,6 +12,9 @@ from baseline.aggregated_features_baseline.constants import (
     EMBEDDINGS_DTYPE,
 )
 
+logging.basicConfig()
+logger = logging.getLogger(__name__)
+logger.setLevel(level=logging.INFO)
 
 def raise_err_if_incorrect_form(string_representation_of_vector: str):
     """
@@ -203,7 +208,7 @@ class MatrixFactorizationCalculator(Calculator):
     """
     Calculator class for computing user embeddings through matrix factorization.
     """
-    def __init__(self, embedding_size=128, regularization=0.01, learning_rate=0.01, iterations=20):
+    def __init__(self, embedding_size=128, regularization=0.01, learning_rate=0.001, iterations=20):
         self.embedding_size = embedding_size
         self.reg = regularization
         self.lr = learning_rate
@@ -214,27 +219,92 @@ class MatrixFactorizationCalculator(Calculator):
         return self.embedding_size
         
     def factorize_matrix(self, interaction_matrix):
-        """Factorize the interaction matrix into user and item embeddings"""
+        """Factorize using vectorized operations with numerical stability improvements"""
         n_users, n_items = interaction_matrix.shape
         
-        # Initialize user and item embedding matrices randomly
-        user_embeddings = np.random.normal(scale=0.1, size=(n_users, self.embedding_size))
-        item_embeddings = np.random.normal(scale=0.1, size=(n_items, self.embedding_size))
+        # Log basic matrix info
+        nonzero_entries = np.count_nonzero(interaction_matrix)
+        logger.info(f"Starting MF: {n_users}×{n_items} matrix with {nonzero_entries} interactions")
+
+        # Use float32 for intermediate calculations (convert to float16 only at the end)
+        user_embeddings = np.random.normal(scale=0.01, size=(n_users, self.embedding_size)).astype(np.float32)
+        item_embeddings = np.random.normal(scale=0.01, size=(n_items, self.embedding_size)).astype(np.float32)
         
-        # Stochastic gradient descent for optimization
-        for _ in range(self.iterations):
-            for u in range(n_users):
-                for i in range(n_items):
-                    if interaction_matrix[u, i] > 0:
-                        # Calculate prediction error
-                        prediction = np.dot(user_embeddings[u], item_embeddings[i])
-                        error = interaction_matrix[u, i] - prediction
-                        
-                        # Update embeddings with gradient descent
-                        user_embeddings[u] += self.lr * (error * item_embeddings[i] - self.reg * user_embeddings[u])
-                        item_embeddings[i] += self.lr * (error * user_embeddings[u] - self.reg * item_embeddings[i])
+        # Get indices of observed interactions
+        users, items = interaction_matrix.nonzero()
         
-        return user_embeddings, item_embeddings
+        if len(users) == 0:
+            logger.warning("No interactions found - returning random embeddings")
+            return user_embeddings.astype(EMBEDDINGS_DTYPE), item_embeddings.astype(EMBEDDINGS_DTYPE)
+        
+        # Convert ratings to float32
+        ratings = np.array(interaction_matrix[users, items], dtype=np.float32)
+        
+        learning_rate = self.lr
+        logger.info(f"Running SGD for {self.iterations} iterations (lr={learning_rate}, reg={self.reg})")
+
+        start_time = time.time()
+
+        # Vectorized SGD with stabilization
+        for iter in range(self.iterations):
+            # Shuffle indices
+            idx = np.random.permutation(len(users))
+            users_shuffled, items_shuffled = users[idx], items[idx]
+            ratings_shuffled = ratings[idx]
+            
+            # Process mini-batches
+            batch_size = min(1000, len(users_shuffled))
+            for i in range(0, len(users_shuffled), batch_size):
+                batch_users = users_shuffled[i:i+batch_size]
+                batch_items = items_shuffled[i:i+batch_size]
+                batch_ratings = ratings_shuffled[i:i+batch_size]
+                
+                # Calculate predictions
+                predictions = np.sum(user_embeddings[batch_users] * item_embeddings[batch_items], axis=1)
+                
+                # Clip errors to prevent explosion
+                errors = np.clip(batch_ratings - predictions, -10, 10)
+                
+                # Update embeddings with gradient clipping
+                for j in range(len(batch_users)):
+                    u, item, error = batch_users[j], batch_items[j], errors[j]
+                    
+                    # Compute gradients with stability measures
+                    user_grad = error * item_embeddings[item] - self.reg * user_embeddings[u]
+                    item_grad = error * user_embeddings[u] - self.reg * item_embeddings[item]
+                    
+                    # Clip gradients
+                    user_grad = np.clip(user_grad, -1, 1)
+                    item_grad = np.clip(item_grad, -1, 1)
+                    
+                    # Update
+                    user_embeddings[u] += learning_rate * user_grad
+                    item_embeddings[item] += learning_rate * item_grad
+                    
+                # Check for NaNs and fix them
+                if np.any(np.isnan(user_embeddings)):
+                    logger.warning("NaN values detected in user_embeddings and fixed")
+                    nan_indices = np.where(np.isnan(user_embeddings))
+                    user_embeddings[nan_indices] = 0.0
+
+                
+                if np.any(np.isnan(item_embeddings)):
+                    logger.warning("NaN values detected in item_embeddings and fixed")
+                    nan_indices = np.where(np.isnan(item_embeddings))
+                    item_embeddings[nan_indices] = 0.0
+        
+            # Log progress at key intervals
+            if (iter + 1) % max(1, self.iterations // 4) == 0:
+                elapsed = time.time() - start_time
+                progress = (iter + 1) / self.iterations * 100
+                logger.info(f"MF progress: {progress:.1f}% ({iter+1}/{self.iterations}, {elapsed:.1f}s elapsed)")
+    
+        # Log completion
+        total_time = time.time() - start_time
+        logger.info(f"Matrix factorization completed in {total_time:.1f}s")
+    
+        # Convert back to float16 at the end
+        return user_embeddings.astype(EMBEDDINGS_DTYPE), item_embeddings.astype(EMBEDDINGS_DTYPE)
         
     def compute_features(self, events: pd.DataFrame) -> np.ndarray:
         # Implementation would need to be adapted to work with the event data
