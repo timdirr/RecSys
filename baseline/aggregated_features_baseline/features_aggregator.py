@@ -267,21 +267,26 @@ class EnhancedFeaturesAggregator(FeaturesAggregator):
         client_ids = []
         embeddings = []
         
+        mf_event_type = EventTypes.MATRIX_FACTORIZATION
+
         for client_id in tqdm(self._aggregated_features.keys()):
             client_ids.append(client_id)
             embeddings_for_client: List[np.ndarray] = []
             
             # Get baseline features
             for event_type in EVENT_TYPE_TO_COLUMNS.keys():
+                if event_type == EventTypes.MATRIX_FACTORIZATION:
+                    continue
                 features = self._get_features(
                     client_id=client_id, event_type=event_type
                 )
                 embeddings_for_client.append(features)
             
             # Add MF features if available
-            if EventTypes('matrix_factorization') in self._aggregated_features[client_id]:
-                mf_features = self._aggregated_features[client_id][EventTypes('matrix_factorization')]
-                embeddings_for_client.append(mf_features)
+            mf_features = self._get_features(
+                client_id=client_id, event_type=mf_event_type
+            )
+            embeddings_for_client.append(mf_features)
             
             embedding_for_client: np.ndarray = np.concatenate(embeddings_for_client)
             embeddings.append(embedding_for_client)
@@ -313,18 +318,18 @@ class EnhancedFeaturesAggregator(FeaturesAggregator):
         all_sku_events = pd.concat(combined_events)
         
         # Create a new event type for matrix factorization
-        mf_event_type = EventTypes('matrix_factorization')
+        mf_event_type = EventTypes.MATRIX_FACTORIZATION
         self._update_features_sizes(event_type=mf_event_type, features_size=self.embedding_size)
         
         # Process each client
         for client_id in tqdm(self._relevant_client_ids):
             client_events = all_sku_events[all_sku_events['client_id'] == client_id]
             if len(client_events) == 0:
-                # No events for this client
-                continue
-                
-            # Compute matrix factorization features
-            features = self.matrix_fact_calculator.compute_features(client_events)
+                # No events for this client - add zero features
+               features = np.zeros(self.embedding_size, dtype=EMBEDDINGS_DTYPE)
+            else: 
+                # Compute matrix factorization features
+                features = self.matrix_fact_calculator.compute_features(client_events)
             
             # Store results
             self._update_features(
