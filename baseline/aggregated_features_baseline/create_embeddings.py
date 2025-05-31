@@ -51,16 +51,17 @@ def create_embeddings(
     """
     Generate and merge user representation embeddings for specified event types.
 
-    This function processes event data from CSV files, aggregates user's events based
+    This function processes event data from Parquet files, aggregates user's events based
     on specified columns for each event type, and merges these embeddings into a single
-    user representation.
+    user representation. It now incorporates monetary and diversity features.
 
     Args:
-        data_dir (DataDir): The DataDir class where Paths to raw event data, input and targte folders are stored.
+        data_dir (DataDir): The DataDir class where Paths to raw event data, input and target folders are stored.
         num_days (List[int]): A list of time windows (in days) for generating features.
         Each time window will produce different set of features from aggregated events
         from defined period.
-        top_n (int): Number of columns' top values to consider for aggregating events.
+        top_n (int): Number of columns' top values to consider for aggregating events for StatsFeatures.
+        relevant_client_ids (np.ndarray): Array of client IDs to generate embeddings for.
 
     Returns:
         Tuple[np.ndarray, np.ndarray] : generated feature matrix and the list of all
@@ -71,17 +72,33 @@ def create_embeddings(
         top_n=top_n,
         relevant_client_ids=relevant_client_ids,
     )
-    for event_type in EVENT_TYPE_TO_COLUMNS.keys():
+    for event_type in EVENT_TYPE_TO_COLUMNS.keys(): # This defines the primary event types to process
         logger.info("Generating features for %s event type", event_type.value)
         logger.info("Loading data...")
-        event_df = load_with_properties(data_dir=data_dir, event_type=event_type.value)
-        event_df["timestamp"] = pd.to_datetime(event_df.timestamp)
-        logger.info("Generating features...")
+        
+        # Attempt to load data for the event type
+        try:
+            event_df = load_with_properties(data_dir=data_dir, event_type=event_type.value)
+            if event_df.empty:
+                logger.warning(f"No data found for event type {event_type.value}. Skipping feature generation for this type.")
+                continue # Skip to the next event type if no data
+            event_df["timestamp"] = pd.to_datetime(event_df.timestamp)
+        except FileNotFoundError:
+            logger.warning(f"File not found for event type {event_type.value}. Skipping feature generation for this type.")
+            continue # Skip to the next event type if file not found
+        except Exception as e:
+            logger.error(f"Error loading data for {event_type.value}: {e}. Skipping feature generation for this type.")
+            continue
+
+        logger.info("Generating features for %s...", event_type.value)
+        # The columns passed here are primarily for the StatsFeaturesCalculator part within generate_features.
+        # Monetary and Diversity features will use their predefined columns ('price', 'sku', 'category', 'url')
+        # as handled inside aggregator.generate_features.
         aggregator.generate_features(
             event_type=event_type,
             client_id_column="client_id",
             df=event_df,
-            columns=EVENT_TYPE_TO_COLUMNS[event_type],
+            columns=EVENT_TYPE_TO_COLUMNS[event_type], # These are for StatsFeatures primarily
         )
 
     logger.info("Merging features into embeddings")
