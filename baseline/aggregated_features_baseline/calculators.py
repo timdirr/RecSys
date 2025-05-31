@@ -6,7 +6,7 @@ import time
 
 from abc import ABC, abstractmethod, abstractproperty
 from datetime import timedelta
-from typing import List
+from typing import List, Tuple
 
 from baseline.aggregated_features_baseline.constants import (
     EMBEDDINGS_DTYPE,
@@ -15,6 +15,7 @@ from baseline.aggregated_features_baseline.constants import (
 logging.basicConfig()
 logger = logging.getLogger(__name__)
 logger.setLevel(level=logging.INFO)
+
 
 def raise_err_if_incorrect_form(string_representation_of_vector: str):
     """
@@ -55,13 +56,13 @@ def parse_to_array(string_representation_of_vector: str) -> np.ndarray:
 def create_interaction_matrix(events_df, client_ids, item_ids, event_type_weight=None):
     """
     Creates a user-item interaction matrix with weighted event types.
-    
+
     Args:
         events_df: DataFrame containing event data
         client_ids: List of client IDs
         item_ids: List of unique product SKUs
         event_type_weight: Dict mapping event types to importance weights
-    
+
     Returns:
         np.ndarray: A sparse matrix of user-item interactions
     """
@@ -70,17 +71,17 @@ def create_interaction_matrix(events_df, client_ids, item_ids, event_type_weight
         event_type_weight = {
             'product_buy': 1.0,       # Strongest signal
             'add_to_cart': 0.5,       # Medium signal
-            'remove_from_cart': -0.3, # Negative signal
+            'remove_from_cart': -0.3,  # Negative signal
             'page_visit': 0.2         # Weakest signal
         }
-    
+
     # Create empty interaction matrix
     interaction_matrix = np.zeros((len(client_ids), len(item_ids)), dtype=EMBEDDINGS_DTYPE)
-    
+
     # Map IDs to indices
     client_idx = {id: i for i, id in enumerate(client_ids)}
     item_idx = {id: i for i, id in enumerate(item_ids)}
-    
+
     # Fill matrix with weighted interactions
     for event_type, weight in event_type_weight.items():
         event_data = events_df[events_df['event_type'] == event_type]
@@ -89,8 +90,9 @@ def create_interaction_matrix(events_df, client_ids, item_ids, event_type_weight
                 u = client_idx[row['client_id']]
                 i = item_idx[row['sku']]
                 interaction_matrix[u, i] += weight
-    
-    return interaction_matrix
+
+    return interaction_matrix, client_idx
+
 
 class Calculator(ABC):
     """
@@ -106,6 +108,18 @@ class Calculator(ABC):
 
     @abstractmethod
     def compute_features(self, events: pd.DataFrame) -> np.ndarray:
+        """
+        This method computes features for a single collection of events.
+
+        Args:
+            events (pd.DataFrame): DataFrame containing the events data.
+        Returns:
+            np.ndarray: feature vector
+        """
+        pass
+
+    @abstractmethod
+    def compute_features_for_all_users(self, events: pd.DataFrame) -> Tuple[np.ndarray, dict]:
         """
         This method computes features for a single collection of events.
 
@@ -193,7 +207,7 @@ class StatsFeaturesCalculator(Calculator):
             idx = timestamps.searchsorted(start_date)
             for column in self._columns:
                 features_to_write = features[
-                    pointer : pointer + len(self._unique_values[column])
+                    pointer: pointer + len(self._unique_values[column])
                 ]
                 values = events[column].to_numpy()[idx:]
                 for val in np.unique(values):
@@ -208,20 +222,21 @@ class MatrixFactorizationCalculator(Calculator):
     """
     Calculator class for computing user embeddings through matrix factorization.
     """
+
     def __init__(self, embedding_size=128, regularization=0.01, learning_rate=0.001, iterations=20):
         self.embedding_size = embedding_size
         self.reg = regularization
         self.lr = learning_rate
         self.iterations = iterations
-    
+
     @property
     def features_size(self) -> int:
         return self.embedding_size
-        
+
     def factorize_matrix(self, interaction_matrix):
         """Factorize using vectorized operations with numerical stability improvements"""
         n_users, n_items = interaction_matrix.shape
-        
+
         # Log basic matrix info
         nonzero_entries = np.count_nonzero(interaction_matrix)
         logger.info(f"Starting MF: {n_users}×{n_items} matrix with {nonzero_entries} interactions")
@@ -229,17 +244,17 @@ class MatrixFactorizationCalculator(Calculator):
         # Use float32 for intermediate calculations (convert to float16 only at the end)
         user_embeddings = np.random.normal(scale=0.01, size=(n_users, self.embedding_size)).astype(np.float32)
         item_embeddings = np.random.normal(scale=0.01, size=(n_items, self.embedding_size)).astype(np.float32)
-        
+
         # Get indices of observed interactions
         users, items = interaction_matrix.nonzero()
-        
+
         if len(users) == 0:
             logger.warning("No interactions found - returning random embeddings")
             return user_embeddings.astype(EMBEDDINGS_DTYPE), item_embeddings.astype(EMBEDDINGS_DTYPE)
-        
+
         # Convert ratings to float32
         ratings = np.array(interaction_matrix[users, items], dtype=np.float32)
-        
+
         learning_rate = self.lr
         logger.info(f"Running SGD for {self.iterations} iterations (lr={learning_rate}, reg={self.reg})")
 
@@ -251,74 +266,67 @@ class MatrixFactorizationCalculator(Calculator):
             idx = np.random.permutation(len(users))
             users_shuffled, items_shuffled = users[idx], items[idx]
             ratings_shuffled = ratings[idx]
-            
+
             # Process mini-batches
             batch_size = min(1000, len(users_shuffled))
             for i in range(0, len(users_shuffled), batch_size):
                 batch_users = users_shuffled[i:i+batch_size]
                 batch_items = items_shuffled[i:i+batch_size]
                 batch_ratings = ratings_shuffled[i:i+batch_size]
-                
+
                 # Calculate predictions
                 predictions = np.sum(user_embeddings[batch_users] * item_embeddings[batch_items], axis=1)
-                
+
                 # Clip errors to prevent explosion
                 errors = np.clip(batch_ratings - predictions, -10, 10)
-                
+
                 # Update embeddings with gradient clipping
                 for j in range(len(batch_users)):
                     u, item, error = batch_users[j], batch_items[j], errors[j]
-                    
+
                     # Compute gradients with stability measures
                     user_grad = error * item_embeddings[item] - self.reg * user_embeddings[u]
                     item_grad = error * user_embeddings[u] - self.reg * item_embeddings[item]
-                    
+
                     # Clip gradients
                     user_grad = np.clip(user_grad, -1, 1)
                     item_grad = np.clip(item_grad, -1, 1)
-                    
+
                     # Update
                     user_embeddings[u] += learning_rate * user_grad
                     item_embeddings[item] += learning_rate * item_grad
-                    
+
                 # Check for NaNs and fix them
                 if np.any(np.isnan(user_embeddings)):
                     logger.warning("NaN values detected in user_embeddings and fixed")
                     nan_indices = np.where(np.isnan(user_embeddings))
                     user_embeddings[nan_indices] = 0.0
 
-                
                 if np.any(np.isnan(item_embeddings)):
                     logger.warning("NaN values detected in item_embeddings and fixed")
                     nan_indices = np.where(np.isnan(item_embeddings))
                     item_embeddings[nan_indices] = 0.0
-        
+
             # Log progress at key intervals
             if (iter + 1) % max(1, self.iterations // 4) == 0:
                 elapsed = time.time() - start_time
                 progress = (iter + 1) / self.iterations * 100
                 logger.info(f"MF progress: {progress:.1f}% ({iter+1}/{self.iterations}, {elapsed:.1f}s elapsed)")
-    
+
         # Log completion
         total_time = time.time() - start_time
         logger.info(f"Matrix factorization completed in {total_time:.1f}s")
-    
+
         # Convert back to float16 at the end
         return user_embeddings.astype(EMBEDDINGS_DTYPE), item_embeddings.astype(EMBEDDINGS_DTYPE)
-        
-    def compute_features(self, events: pd.DataFrame) -> np.ndarray:
-        # Implementation would need to be adapted to work with the event data
-        # This is a simplified version that assumes events are preprocessed
-        client_id = events['client_id'].iloc[0]
-        all_events = events  # You might need to get all events, not just for this client
-        all_items = events['sku'].unique()
-        
+
+    def compute_features_for_all_users(self, events: pd.DataFrame) -> Tuple[np.ndarray, dict]:
         # Create interaction matrices
-        interaction_matrix = create_interaction_matrix(
-            all_events, [client_id], all_items)
-            
+        interaction_matrix, client_id_to_idx_mapping = create_interaction_matrix(
+            events, events['client_id'].unique(), events['sku'].unique())
+
         # Factorize the matrix
         user_embeddings, _ = self.factorize_matrix(interaction_matrix)
-        
+
         # Return as float16 to match requirements
-        return user_embeddings[0].astype(EMBEDDINGS_DTYPE)
+        return user_embeddings.astype(EMBEDDINGS_DTYPE), client_id_to_idx_mapping
