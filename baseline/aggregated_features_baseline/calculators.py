@@ -106,30 +106,6 @@ class Calculator(ABC):
         """
         pass
 
-    @abstractmethod
-    def compute_features(self, events: pd.DataFrame) -> np.ndarray:
-        """
-        This method computes features for a single collection of events.
-
-        Args:
-            events (pd.DataFrame): DataFrame containing the events data.
-        Returns:
-            np.ndarray: feature vector
-        """
-        pass
-
-    @abstractmethod
-    def compute_features_for_all_users(self, events: pd.DataFrame) -> Tuple[np.ndarray, dict]:
-        """
-        This method computes features for a single collection of events.
-
-        Args:
-            events (pd.DataFrame): DataFrame containing the events data.
-        Returns:
-            np.ndarray: feature vector
-        """
-        pass
-
 
 class QueryFeaturesCalculator(Calculator):
     """
@@ -278,8 +254,13 @@ class MatrixFactorizationCalculator(Calculator):
                 predictions = np.sum(user_embeddings[batch_users] * item_embeddings[batch_items], axis=1)
 
                 # Clip errors to prevent explosion
-                errors = np.clip(batch_ratings - predictions, -10, 10)
-
+                errors = np.clip(np.power(batch_ratings - predictions, 2), -10, 10)
+                # Log error statistics
+                if iter % 10 == 0:
+                    logger.debug(f"Iteration {iter}, batch {i // batch_size}: "
+                                 f"Mean error: {np.mean(errors):.4f}, "
+                                 f"Max error: {np.max(errors):.4f}, "
+                                 f"Min error: {np.min(errors):.4f}")
                 # Update embeddings with gradient clipping
                 for j in range(len(batch_users)):
                     u, item, error = batch_users[j], batch_items[j], errors[j]
