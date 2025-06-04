@@ -62,8 +62,9 @@ def train_autoencoder(model, data_path, num_epochs=10, lr=1e-3, device='cuda'):
     best_loss = float('inf')
     patience_counter = 0
     patience = 3  # Early stopping patience
-    best_model_state = None
-    print("Starting training...")
+    best_model_state = None # Based on training loss
+
+    print(f"Starting training for model with lr={lr}, hidden_dim={model.encoder[3].out_features}, dropout={model.encoder[0].p}...")
     for epoch in range(num_epochs):
         model.train()
         total_loss = 0.0
@@ -110,11 +111,58 @@ def train_autoencoder(model, data_path, num_epochs=10, lr=1e-3, device='cuda'):
         save_model(best_model_state, "best_autoencoder.pth")
 
     print("Training complete.")
+    return avg_val_loss, best_model_state
 
+
+def perform_grid_search(feature_dim, data_path, base_num_epochs, device):
+    dropout_rates = [0.0, 0.1, 0.2]
+    learning_rates = [1e-3, 1e-4]
+    hidden_dims = [256, 512, 1024]
+
+    overall_best_val_loss = float('inf')
+    best_hyperparameters = {}
+    overall_best_model_state_from_grid = None
+
+    print("Starting hyperparameter grid search...")
+
+    for hd in hidden_dims:
+        for dr in dropout_rates:
+            for lr_val in learning_rates:
+                print(f"\n--- Grid Search Training with: Dropout={dr}, LR={lr_val}, HiddenDim={hd} ---")
+                model = EmbeddingsAutoencoder(feature_dim=feature_dim, dropout_rate=dr, hidden_dim=hd)
+                
+                current_val_loss, model_state_from_train = train_autoencoder(
+                    model,
+                    data_path,
+                    num_epochs=base_num_epochs,
+                    lr=lr_val,
+                    device=device
+                )
+
+                print(f"Finished grid search training for Dropout={dr}, LR={lr_val}, HiddenDim={hd}. Reported Validation Loss: {current_val_loss:.6f}")
+
+                if model_state_from_train is not None and current_val_loss < overall_best_val_loss:
+                    overall_best_val_loss = current_val_loss
+                    overall_best_model_state_from_grid = model_state_from_train 
+                    best_hyperparameters = {'dropout_rate': dr, 'lr': lr_val, 'hidden_dim': hd}
+                    print(f"!!! New overall best validation loss for grid search: {overall_best_val_loss:.6f} with {best_hyperparameters} !!!")
+                elif model_state_from_train is None:
+                    print(f"No model state returned from train_autoencoder for Dropout={dr}, LR={lr_val}, HiddenDim={hd}.")
+
+    print("\n--- Hyperparameter Grid Search Complete ---")
+    if overall_best_model_state_from_grid is not None:
+        print(f"Best performing model hyperparameters (based on validation loss): {best_hyperparameters}")
+        print(f"Corresponding best validation loss: {overall_best_val_loss:.6f}")
+    else:
+        print("No best model found from grid search. Check individual train_autoencoder runs.")
 
 if __name__ == "__main__":
-    model = EmbeddingsAutoencoder(feature_dim=428, dropout_rate=0.0, hidden_dim=512)
 
-    # Assuming 'data.npy' is the path to your training data
-    data_path = "data.npy"
-    train_autoencoder(model, os.path.join("embeddings", "embeddings.npy"), num_epochs=1000, lr=1e-3, device='cuda' if torch.cuda.is_available() else 'cpu')
+    use_grid_search = True  
+    if use_grid_search:
+        perform_grid_search(feature_dim=428, data_path=os.path.join("embeddings", "embeddings.npy"), base_num_epochs=50, device='cuda' if torch.cuda.is_available() else 'cpu')
+    else:
+        model = EmbeddingsAutoencoder(feature_dim=428, dropout_rate=0.0, hidden_dim=512)
+        # Assuming 'data.npy' is the path to your training data
+        data_path = "data.npy"
+        train_autoencoder(model, os.path.join("embeddings", "embeddings.npy"), num_epochs=1000, lr=1e-3, device='cuda' if torch.cuda.is_available() else 'cpu')
