@@ -58,6 +58,11 @@ python -m data_utils.split_data --challenge-data-dir data
 python -m baseline.aggregated_features_baseline.create_embeddings --data-dir data --embeddings-dir embeddings
 ```
 
+## How you can use matrix factorization to create embeddings:
+```bash
+python -m baseline.aggregated_features_baseline.create_embeddings --data-dir data --embeddings-dir embeddings --use-matrix-factorization --embedding-size 128
+```
+
 ### 4. Run baseline:
 
 ```bash
