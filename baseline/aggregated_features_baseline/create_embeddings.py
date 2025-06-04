@@ -1,5 +1,6 @@
 import argparse
 import logging
+import os
 from typing import List, Tuple
 from pathlib import Path
 import pandas as pd
@@ -47,6 +48,7 @@ def create_embeddings(
     num_days: List[int],
     top_n: int,
     relevant_client_ids: np.ndarray,
+    filter_relevant_clients: bool = True,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Generate and merge user representation embeddings for specified event types.
@@ -72,20 +74,20 @@ def create_embeddings(
         top_n=top_n,
         relevant_client_ids=relevant_client_ids,
     )
-    for event_type in EVENT_TYPE_TO_COLUMNS.keys(): # This defines the primary event types to process
+    for event_type in EVENT_TYPE_TO_COLUMNS.keys():  # This defines the primary event types to process
         logger.info("Generating features for %s event type", event_type.value)
         logger.info("Loading data...")
-        
+
         # Attempt to load data for the event type
         try:
             event_df = load_with_properties(data_dir=data_dir, event_type=event_type.value)
             if event_df.empty:
                 logger.warning(f"No data found for event type {event_type.value}. Skipping feature generation for this type.")
-                continue # Skip to the next event type if no data
+                continue  # Skip to the next event type if no data
             event_df["timestamp"] = pd.to_datetime(event_df.timestamp)
         except FileNotFoundError:
             logger.warning(f"File not found for event type {event_type.value}. Skipping feature generation for this type.")
-            continue # Skip to the next event type if file not found
+            continue  # Skip to the next event type if file not found
         except Exception as e:
             logger.error(f"Error loading data for {event_type.value}: {e}. Skipping feature generation for this type.")
             continue
@@ -98,11 +100,12 @@ def create_embeddings(
             event_type=event_type,
             client_id_column="client_id",
             df=event_df,
-            columns=EVENT_TYPE_TO_COLUMNS[event_type], # These are for StatsFeatures primarily
+            columns=EVENT_TYPE_TO_COLUMNS[event_type],  # These are for StatsFeatures primarily
+            filter_relevant_clients=filter_relevant_clients,
         )
 
     logger.info("Merging features into embeddings")
-    client_ids, embeddings = aggregator.merge_features()
+    client_ids, embeddings = aggregator.merge_features(filter_relevant_clients=filter_relevant_clients)
     return client_ids, embeddings
 
 
@@ -133,6 +136,12 @@ def get_parser() -> argparse.ArgumentParser:
         default=10,
         help="Number of top column values to consider in feature generation",
     )
+    parser.add_argument(
+        "--filter-relevant-clients",
+        type=bool,
+        default=True,
+        help="Filter the clients to only those that are relevant for the competition (only set to False when generating the dataset for training the autoencoder)",
+    )
     return parser
 
 
@@ -147,13 +156,20 @@ def main(params):
         num_days=params.num_days,
         top_n=params.top_n,
         relevant_client_ids=relevant_client_ids,
+        filter_relevant_clients=params.filter_relevant_clients,  # Set to True to filter only relevant clients
     )
-
-    save_embeddings(
-        client_ids=client_ids,
-        embeddings=embeddings,
-        embeddings_dir=embeddings_dir,
-    )
+    if not params.filter_relevant_clients:
+        save_embeddings(
+            client_ids=client_ids,
+            embeddings=embeddings,
+            embeddings_dir=os.path.join("autoencoder", embeddings_dir)
+        )
+    else:
+        save_embeddings(
+            client_ids=client_ids,
+            embeddings=embeddings,
+            embeddings_dir=embeddings_dir,
+        )
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import logging
 from typing import List, Tuple, Dict
 import numpy as np
 import pandas as pd
@@ -126,7 +127,7 @@ class FeaturesAggregator:
     def get_calculator(
         self,
         event_type: EventTypes,
-        df: pd.DataFrame, # df here is the sample df for the event type, used for setup
+        df: pd.DataFrame,  # df here is the sample df for the event type, used for setup
         columns: List[str],
     ) -> Calculator:
         """
@@ -151,19 +152,19 @@ class FeaturesAggregator:
             if not df.empty and QUERY_COLUMN in df.columns and not df[QUERY_COLUMN].dropna().empty:
                 single_query_val = df[QUERY_COLUMN].dropna().iloc[0]
             # else, single_query_val remains "[]", QueryFeaturesCalculator should handle this default
-            
+
             return QueryFeaturesCalculator(
                 query_column=QUERY_COLUMN,
                 single_query=single_query_val,
                 num_days=self.num_days,
-                max_date=max_date 
+                max_date=max_date
             )
         elif event_type in [EventTypes.PRODUCT_BUY, EventTypes.ADD_TO_CART, EventTypes.REMOVE_FROM_CART]:
             # These events have 'price' and 'category', 'sku'
             # For StatsFeaturesCalculator, unique_values are important.
             # If df is empty, get_top_values will return empty dict or dict with empty indices.
             # StatsFeaturesCalculator needs to be robust to this.
-            unique_values = get_top_values(df, columns, self.top_n) # df can be empty here
+            unique_values = get_top_values(df, columns, self.top_n)  # df can be empty here
             return StatsFeaturesCalculator(
                 num_days=self.num_days,
                 max_date=max_date,
@@ -171,7 +172,7 @@ class FeaturesAggregator:
                 unique_values=unique_values,
             )
         elif event_type is EventTypes.PAGE_VISIT:
-            unique_values = get_top_values(df, columns, self.top_n) # df can be empty here
+            unique_values = get_top_values(df, columns, self.top_n)  # df can be empty here
             return StatsFeaturesCalculator(
                 num_days=self.num_days,
                 max_date=max_date,
@@ -182,15 +183,15 @@ class FeaturesAggregator:
         # are handled above and return a valid Calculator instance.
         # If an event_type is not covered, this method would implicitly return None,
         # leading to the AttributeError.
-        
+
         # Fallback for any other event types not explicitly listed, though ideally all are covered.
         # This ensures a calculator is always returned if event_type is valid.
         logger.warning(f"Event type {event_type} not explicitly handled in get_calculator, using default StatsFeaturesCalculator.")
-        unique_values = get_top_values(df, columns, self.top_n) # df can be empty
+        unique_values = get_top_values(df, columns, self.top_n)  # df can be empty
         return StatsFeaturesCalculator(
             num_days=self.num_days,
             max_date=max_date,
-            columns=columns if columns else [], # Ensure columns is a list
+            columns=columns if columns else [],  # Ensure columns is a list
             unique_values=unique_values,
         )
 
@@ -210,6 +211,7 @@ class FeaturesAggregator:
         client_id_column: str,
         df: pd.DataFrame,
         columns: List[str],  # Main columns for StatsFeatures or primary calculator
+        filter_relevant_clients: bool = True,
         # Add new optional params for other calculators if needed, or handle them in a loop below
     ):
         """
@@ -231,7 +233,7 @@ class FeaturesAggregator:
             # The _get_features method handles returning zeros if an event_type key is missing from _features_sizes.
             return
 
-        df_filtered = self._filter_events_to_relevant_clients(df)
+        df_filtered = self._filter_events_to_relevant_clients(df) if filter_relevant_clients else df
         if df_filtered.empty:
             logger.info(f"DataFrame for {event_type.value} is empty after filtering relevant clients. Skipping.")
             return
@@ -278,11 +280,11 @@ class FeaturesAggregator:
             self._update_features(event_type, client_id, features)
 
         # --- Monetary Features (for relevant event types) ---
-        if event_type in [EventTypes.PRODUCT_BUY, EventTypes.ADD_TO_CART]: # REMOVE_FROM_CART might also be relevant
+        if event_type in [EventTypes.PRODUCT_BUY, EventTypes.ADD_TO_CART]:  # REMOVE_FROM_CART might also be relevant
             if 'price' in df_filtered.columns:
                 monetary_calculator = MonetaryFeaturesCalculator(
                     num_days=self.num_days,
-                    max_date=df_filtered["timestamp"].max(), # Use max_date from filtered_df
+                    max_date=df_filtered["timestamp"].max(),  # Use max_date from filtered_df
                     price_column='price'
                 )
                 # We need a new key for these features in _features_sizes and _aggregated_features
@@ -291,7 +293,8 @@ class FeaturesAggregator:
                 self._features_sizes[monetary_feature_key] = monetary_calculator.features_size
 
                 for client_id, events in tqdm(df_filtered.groupby(client_id_column), desc=f"Processing {event_type.value} (monetary)"):
-                    if not isinstance(client_id, int): client_id = int(client_id)
+                    if not isinstance(client_id, int):
+                        client_id = int(client_id)
                     features = monetary_calculator.compute_features(events=events)
                     # Storing monetary features under a new key
                     self._aggregated_features.setdefault(client_id, {})[monetary_feature_key] = features
@@ -303,8 +306,8 @@ class FeaturesAggregator:
         diversity_cols_map = {
             EventTypes.PRODUCT_BUY: ['sku', 'category'],
             EventTypes.ADD_TO_CART: ['sku', 'category'],
-            EventTypes.PAGE_VISIT: ['url'], # Or parse URL for domain/path diversity
-            EventTypes.SEARCH_QUERY: [] # Query text diversity is complex, handled by embeddings avg for now
+            EventTypes.PAGE_VISIT: ['url'],  # Or parse URL for domain/path diversity
+            EventTypes.SEARCH_QUERY: []  # Query text diversity is complex, handled by embeddings avg for now
         }
         unique_count_columns_for_event = diversity_cols_map.get(event_type, [])
 
@@ -324,7 +327,8 @@ class FeaturesAggregator:
                     self._features_sizes[diversity_feature_key] = diversity_calculator.features_size
 
                     for client_id, events in tqdm(df_filtered.groupby(client_id_column), desc=f"Processing {event_type.value} (diversity)"):
-                        if not isinstance(client_id, int): client_id = int(client_id)
+                        if not isinstance(client_id, int):
+                            client_id = int(client_id)
                         features = diversity_calculator.compute_features(events=events)
                         self._aggregated_features.setdefault(client_id, {})[diversity_feature_key] = features
                 else:
@@ -332,6 +336,7 @@ class FeaturesAggregator:
 
     def merge_features(
         self,
+        filter_relevant_clients: bool = True,
     ) -> Tuple[np.ndarray, np.ndarray]:
         """
         Merges feature arrays for different event types and feature sets into embeddings.
@@ -372,8 +377,13 @@ class FeaturesAggregator:
         logger.info(f"Total embedding dimension will be: {self._total_dimension_val}")
         logger.info(f"Feature keys in order: {ordered_feature_keys}")
 
+        if filter_relevant_clients:
+            iterator = tqdm(self._relevant_client_ids, desc="Merging features for relevant clients")
+        else:
+            iterator = tqdm(self._aggregated_features.keys(), desc="Merging features for all clients")
+
         # Iterate through relevant client IDs to ensure all are included, even if they have no events for some types
-        for client_id in tqdm(self._relevant_client_ids, desc="Merging features for clients"):
+        for client_id in iterator:
             client_id = int(client_id)  # Ensure consistent type
             client_ids_list.append(client_id)
             embeddings_for_client: List[np.ndarray] = []
@@ -413,8 +423,8 @@ class FeaturesAggregator:
 
         return np.array(client_ids_list), np.array(embeddings_list, dtype=EMBEDDINGS_DTYPE)
 
+
 # Add logger if not already present at the top of the file
-import logging
 logger = logging.getLogger(__name__)
 # Ensure logger is configured (e.g., basicConfig in main script or here if run standalone)
 # logging.basicConfig(level=logging.INFO) # Or rely on external configuration
