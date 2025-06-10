@@ -5,7 +5,9 @@ from typing import List, Tuple
 from pathlib import Path
 import pandas as pd
 import numpy as np
+import torch
 
+from baseline.aggregated_features_baseline.autoencoder import EmbeddingsAutoencoder
 from baseline.aggregated_features_baseline.constants import (
     EVENT_TYPE_TO_COLUMNS,
 )
@@ -49,6 +51,11 @@ def create_embeddings(
     top_n: int,
     relevant_client_ids: np.ndarray,
     filter_relevant_clients: bool = True,
+    use_autoencoder_latent: bool = False,
+    use_autoencoder_full: bool = False,
+    autencoder_hidden_dim: int = 1024,
+    autoencoder_model_path: str = None,
+    test_mode: bool = False,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Generate and merge user representation embeddings for specified event types.
@@ -69,6 +76,13 @@ def create_embeddings(
         Tuple[np.ndarray, np.ndarray] : generated feature matrix and the list of all
         clients in two np.ndarray's.
     """
+    if use_autoencoder_latent or autoencoder_model_path:
+        model = EmbeddingsAutoencoder(hidden_dim=autencoder_hidden_dim)
+        if autoencoder_model_path is None:
+            raise ValueError("Autoencoder model path must be provided if using autoencoder latent space.")
+        logger.info("Loading autoencoder model from %s", autoencoder_model_path)
+        model.load_state_dict(torch.load(autoencoder_model_path, map_location='cuda' if torch.cuda.is_available() else 'cpu'))
+
     aggregator = FeaturesAggregator(
         num_days=num_days,
         top_n=top_n,
@@ -105,7 +119,7 @@ def create_embeddings(
         )
 
     logger.info("Merging features into embeddings")
-    client_ids, embeddings = aggregator.merge_features(filter_relevant_clients=filter_relevant_clients)
+    client_ids, embeddings = aggregator.merge_features(filter_relevant_clients, use_autoencoder_full, use_autoencoder_latent, model)
     return client_ids, embeddings
 
 
@@ -142,6 +156,36 @@ def get_parser() -> argparse.ArgumentParser:
         default=True,
         help="Filter the clients to only those that are relevant for the competition (only set to False when generating the dataset for training the autoencoder)",
     )
+    parser.add_argument(
+        "--use-autoencoder-latent",
+        type=bool,
+        default=False,
+        help="Use autoencoder latent space for embeddings. If True, the embeddings will be generated using the autoencoder model.",
+    )
+    parser.add_argument(
+        "--use-autoencoder-full",
+        type=bool,
+        default=False,
+        help="Use autoencoder full output for embeddings. If True, the embeddings will be generated using the autoencoder model.",
+    )
+    parser.add_argument(
+        "--autoencoder-hidden-dim",
+        type=int,
+        default=1024,
+        help="Hidden dimension for the autoencoder model. Used only if --use-autoencoder-latent is True.",
+    )
+    parser.add_argument(
+        "--autoencoder-model-path",
+        type=str,
+        default=None,
+        help="Path to the autoencoder model. Required if --use-autoencoder-latent is True.",
+    )
+    parser.add_argument(
+        "--test-mode",
+        type=bool,
+        default=False,
+        help="If True, the script will run in test mode and will not save the embeddings. It will only use the first 1000 relevant clients.",
+    )
     return parser
 
 
@@ -151,25 +195,33 @@ def main(params):
     embeddings_dir = Path(params.embeddings_dir)
 
     relevant_client_ids = load_relevant_clients_ids(input_dir=data_dir.input_dir)
+    if params.test_mode:
+        logger.info("Running in test mode. Using only the first 1000 relevant clients.")
+        relevant_client_ids = relevant_client_ids[:1000]
     client_ids, embeddings = create_embeddings(
         data_dir=data_dir,
         num_days=params.num_days,
         top_n=params.top_n,
         relevant_client_ids=relevant_client_ids,
         filter_relevant_clients=params.filter_relevant_clients,  # Set to True to filter only relevant clients
+        use_autoencoder_latent=params.use_autoencoder_latent,
+        use_autoencoder_full=params.use_autoencoder_full,
+        autencoder_hidden_dim=params.autoencoder_hidden_dim,
+        autoencoder_model_path=params.autoencoder_model_path
     )
-    if not params.filter_relevant_clients:
-        save_embeddings(
-            client_ids=client_ids,
-            embeddings=embeddings,
-            embeddings_dir=os.path.join("autoencoder", embeddings_dir)
-        )
-    else:
-        save_embeddings(
-            client_ids=client_ids,
-            embeddings=embeddings,
-            embeddings_dir=embeddings_dir,
-        )
+    if not params.test_mode:
+        if not params.filter_relevant_clients:
+            save_embeddings(
+                client_ids=client_ids,
+                embeddings=embeddings,
+                embeddings_dir=os.path.join("autoencoder", embeddings_dir)
+            )
+        else:
+            save_embeddings(
+                client_ids=client_ids,
+                embeddings=embeddings,
+                embeddings_dir=embeddings_dir,
+            )
 
 
 if __name__ == "__main__":

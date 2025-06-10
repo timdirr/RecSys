@@ -2,7 +2,9 @@ import logging
 from typing import List, Tuple, Dict
 import numpy as np
 import pandas as pd
+import torch
 from tqdm import tqdm
+from baseline.aggregated_features_baseline.autoencoder import EmbeddingsAutoencoder
 from baseline.aggregated_features_baseline.calculators import (
     Calculator,
     StatsFeaturesCalculator,
@@ -337,6 +339,9 @@ class FeaturesAggregator:
     def merge_features(
         self,
         filter_relevant_clients: bool = True,
+        use_autoencoder_full: bool = False,
+        use_autoencoder_latent: bool = False,
+        model: EmbeddingsAutoencoder = None,
     ) -> Tuple[np.ndarray, np.ndarray]:
         """
         Merges feature arrays for different event types and feature sets into embeddings.
@@ -404,19 +409,28 @@ class FeaturesAggregator:
             else:
                 embedding_for_client: np.ndarray = np.concatenate(embeddings_for_client)
 
-            # Ensure the concatenated vector matches the expected total dimension
-            if embedding_for_client.shape[0] != self._total_dimension_val:
-                # This indicates a mismatch, pad with zeros or log error
-                # For now, pad with zeros to the expected dimension if shorter, or truncate if longer (less ideal)
-                logger.warning(f"Embedding shape mismatch for client {client_id}. Expected {self._total_dimension_val}, got {embedding_for_client.shape[0]}. Padding/truncating.")
-                # Create a zero vector of the correct size
-                correct_shape_embedding = np.zeros(self._total_dimension_val, dtype=EMBEDDINGS_DTYPE)
-                # Copy the existing data, truncating or leaving zeros if shorter
-                copy_len = min(embedding_for_client.shape[0], self._total_dimension_val)
-                correct_shape_embedding[:copy_len] = embedding_for_client[:copy_len]
-                embeddings_list.append(correct_shape_embedding)
-            else:
-                embeddings_list.append(embedding_for_client)
+            if use_autoencoder_latent and model:
+                # If using autoencoder latent space, pass the concatenated vector through the model
+                _, embedding_for_client = model(torch.from_numpy(embedding_for_client.reshape(1, -1).astype(np.float32)))
+                embedding_for_client = embedding_for_client.detach().cpu().numpy()[0].astype(EMBEDDINGS_DTYPE)
+            elif use_autoencoder_full and model:
+                # If using full autoencoder, pass through the model to get the full embedding
+                embedding_for_client, _ = model(torch.from_numpy(embedding_for_client.reshape(1, -1).astype(np.float32)))
+                embedding_for_client = embedding_for_client.detach().cpu().numpy()[0].astype(EMBEDDINGS_DTYPE)
+
+            # # Ensure the concatenated vector matches the expected total dimension
+            # if embedding_for_client.shape[0] != self._total_dimension_val:
+            #     # This indicates a mismatch, pad with zeros or log error
+            #     # For now, pad with zeros to the expected dimension if shorter, or truncate if longer (less ideal)
+            #     logger.warning(f"Embedding shape mismatch for client {client_id}. Expected {self._total_dimension_val}, got {embedding_for_client.shape[0]}. Padding/truncating.")
+            #     # Create a zero vector of the correct size
+            #     correct_shape_embedding = np.zeros(self._total_dimension_val, dtype=EMBEDDINGS_DTYPE)
+            #     # Copy the existing data, truncating or leaving zeros if shorter
+            #     copy_len = min(embedding_for_client.shape[0], self._total_dimension_val)
+            #     correct_shape_embedding[:copy_len] = embedding_for_client[:copy_len]
+            #     embeddings_list.append(correct_shape_embedding)
+            # else:
+            embeddings_list.append(embedding_for_client)
 
         if not client_ids_list:  # No relevant clients processed
             return np.array([]), np.array([])
