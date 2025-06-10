@@ -52,7 +52,7 @@ def save_model(state_dict, path):
     print(f"Model saved to {path}")
 
 
-def train_autoencoder(model, data_path, num_epochs=10, lr=1e-3, device='cuda'):
+def train_autoencoder(model, data_path, num_epochs=10, lr=1e-3, device='cuda', patience=5):
     model.to(device)
     train_dataloader, val_dataloader = get_dataloaders(data_path, batch_size=32)
 
@@ -61,7 +61,6 @@ def train_autoencoder(model, data_path, num_epochs=10, lr=1e-3, device='cuda'):
 
     best_loss = float('inf')
     patience_counter = 0
-    patience = 3  # Early stopping patience
     best_model_state = None  # Based on training loss
 
     print(f"Starting training for model with lr={lr}, hidden_dim={model.encoder[3].out_features}, dropout={model.encoder[0].p}...")
@@ -84,16 +83,6 @@ def train_autoencoder(model, data_path, num_epochs=10, lr=1e-3, device='cuda'):
         avg_loss = total_loss / len(train_dataloader)
         print(f"Epoch {epoch+1}/{num_epochs} - Avg Loss: {avg_loss:.6f}")
 
-        if avg_loss < best_loss:
-            best_loss = avg_loss
-            patience_counter = 0
-            best_model_state = model.state_dict()
-        else:
-            patience_counter += 1
-            if patience_counter > patience:
-                print(f"Early stopping at epoch {epoch+1}")
-                break
-
         # Validation step
         model.eval()
         val_loss = 0.0
@@ -107,13 +96,23 @@ def train_autoencoder(model, data_path, num_epochs=10, lr=1e-3, device='cuda'):
         avg_val_loss = val_loss / len(val_dataloader)
         print(f"Validation Loss: {avg_val_loss:.6f}")
 
+        if avg_val_loss < best_loss:
+            best_loss = avg_val_loss
+            patience_counter = 0
+            best_model_state = model.state_dict()
+        else:
+            patience_counter += 1
+            if patience_counter > patience:
+                print(f"Early stopping at epoch {epoch+1}")
+                break
+
     print("Training complete.")
     return avg_val_loss, best_model_state
 
 
 def perform_grid_search(feature_dim, data_path, base_num_epochs, device):
-    dropout_rates = [0.0, 0.1, 0.2]
-    learning_rates = [1e-3, 1e-4]
+    dropout_rates = [0.1, 0.2]
+    learning_rates = [1e-4, 1e-5]
     hidden_dims = [256, 512, 1024]
 
     overall_best_val_loss = float('inf')
@@ -159,7 +158,7 @@ if __name__ == "__main__":
 
     use_grid_search = True
     if use_grid_search:
-        perform_grid_search(feature_dim=428, data_path=os.path.join("embeddings", "embeddings.npy"), base_num_epochs=50, device='cuda' if torch.cuda.is_available() else 'cpu')
+        perform_grid_search(feature_dim=428, data_path=os.path.join("embeddings", "embeddings.npy"), base_num_epochs=1000, device='cuda' if torch.cuda.is_available() else 'cpu')
     else:
         model = EmbeddingsAutoencoder(feature_dim=428, dropout_rate=0.0, hidden_dim=512)
         # Assuming 'data.npy' is the path to your training data
