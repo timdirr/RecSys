@@ -162,7 +162,7 @@ def main(params):
 
     embeddings_dir = Path(params.embeddings_dir)
 
-    relevant_client_ids = load_relevant_clients_ids(input_dir=data_dir.input_dir)
+    relevant_client_ids = load_relevant_clients_ids(input_dir=data_dir.input_dir) #[:10000]   # Limit to 10,000 clients for faster processing
 
     client_ids, embeddings = create_embeddings(
         data_dir=data_dir,
