@@ -108,7 +108,8 @@ def train_autoencoder(model, data_path, num_epochs=10, lr=1e-3, device='cuda', p
             best_model_state = model.state_dict()
         else:
             patience_counter += 1
-            if patience_counter > patience:
+            print(f"No improvement in validation loss. Patience counter: {patience_counter}/{patience}")
+            if patience_counter >= patience:
                 print(f"Early stopping at epoch {epoch+1}")
                 break
 
