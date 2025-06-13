@@ -118,9 +118,9 @@ def train_autoencoder(model, data_path, num_epochs=10, lr=1e-3, device='cuda', p
 
 
 def perform_grid_search(feature_dim, data_path, base_num_epochs, device, batch_size=32):
-    dropout_rates = [0.15]
+    dropout_rates = [0.0]
     learning_rates = [1e-4]
-    hidden_dims = [256, 512, 1024]
+    hidden_dims = [512]
 
     overall_best_val_loss = float('inf')
     best_hyperparameters = {}
