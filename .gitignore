@@ -6,3 +6,5 @@ embeddings_submission/
 .neptune/
 *.pth
 savefiles/
+client_idx_map.pkl
+interaction_matrix.npz

@@ -95,11 +95,11 @@ def create_interaction_matrix(events_df, client_ids, item_ids, event_type_weight
                 rows.append(u)
                 cols.append(i)
                 data.append(weight)
-    logger.info(f"Interaction matrix created with {len(data)} interactions.")        
+    logger.info(f"Interaction matrix created with {len(data)} interactions.")
     # Create sparse interaction matrix
     interaction_matrix = sp.coo_matrix((data, (rows, cols)),
-                                       shape=(len(client_ids), len(item_ids))).tocsr()    
-    
+                                       shape=(len(client_ids), len(item_ids))).tocsr()
+
     logger.info(f"Interaction matrix shape: {interaction_matrix.shape}")
     logger.info(f"Number of non-zero entries: {interaction_matrix.nnz}")
     return interaction_matrix, client_idx
@@ -125,7 +125,7 @@ class QueryFeaturesCalculator(Calculator):
     from search_query events in user's history.
     """
 
-    def __init__(self, query_column: str, single_query: str, num_days: List[int], max_date: pd.Timestamp):
+    def __init__(self, query_column: str, single_query: str):
         """
         Args:
             query_column (str): Name of column containing quantized text embeddings.
@@ -148,17 +148,17 @@ class QueryFeaturesCalculator(Calculator):
         quantized_query_representations = np.stack(
             [
                 parse_to_array(string_representation_of_vector=v)
-                for v in events[self.query_column].dropna().values # Ensure to drop NaNs
+                for v in events[self.query_column].dropna().values  # Ensure to drop NaNs
             ],
             axis=0,
         )
-        
-        if quantized_query_representations.ndim == 0: # Should not happen with proper checks but as a safeguard
-             return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
+
+        if quantized_query_representations.ndim == 0:  # Should not happen with proper checks but as a safeguard
+            return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
 
         mean_embeddings = quantized_query_representations.mean(axis=0)
         var_embeddings = quantized_query_representations.var(axis=0)
-        
+
         return np.concatenate((mean_embeddings, var_embeddings)).astype(EMBEDDINGS_DTYPE)
 
 
@@ -184,18 +184,18 @@ class ProductEmbeddingFeaturesCalculator(Calculator):
     def compute_features(self, events: pd.DataFrame) -> np.ndarray:
         if events.empty or self.product_embedding_column not in events.columns or events[self.product_embedding_column].dropna().empty:
             return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
-            
+
         quantized_product_representations = np.stack(
             [
                 parse_to_array(string_representation_of_vector=v)
-                for v in events[self.product_embedding_column].dropna().values # Ensure to drop NaNs
+                for v in events[self.product_embedding_column].dropna().values  # Ensure to drop NaNs
             ],
             axis=0,
         )
 
-        if quantized_product_representations.ndim == 0: # Should not happen with proper checks but as a safeguard
-             return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
-             
+        if quantized_product_representations.ndim == 0:  # Should not happen with proper checks but as a safeguard
+            return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
+
         return quantized_product_representations.mean(axis=0).astype(EMBEDDINGS_DTYPE)
 
 
@@ -213,7 +213,7 @@ class StatsFeaturesCalculator(Calculator):
         max_date: pd.Timestamp,
         columns: List[str],
         unique_values: dict[str, pd.Index],
-        price_column: str | None = None, # New parameter for monetary features
+        price_column: str | None = None,  # New parameter for monetary features
     ):
         """
         Args:
@@ -252,7 +252,7 @@ class StatsFeaturesCalculator(Calculator):
                     col1_name = self._columns[i]
                     col2_name = self._columns[j]
                     size_per_time_window += len(self._unique_values[col1_name]) * len(self._unique_values[col2_name])
-        
+
         # Part 4: Recency Features
         for column in self._columns:
             size_per_time_window += len(self._unique_values[column])
@@ -262,8 +262,8 @@ class StatsFeaturesCalculator(Calculator):
 
         # New Part 6: Monetary Features
         if self._price_column:
-            size_per_time_window += 4 # Sum, Mean, Min, Max
-        
+            size_per_time_window += 4  # Sum, Mean, Min, Max
+
         size += size_per_time_window * len(self._num_days)
         return size
 
@@ -275,10 +275,10 @@ class StatsFeaturesCalculator(Calculator):
 
         features[0] = events.shape[0]
         pointer = 1
-        
+
         # Ensure 'timestamp' column is datetime
         if not pd.api.types.is_datetime64_any_dtype(events["timestamp"]):
-            events_copy = events.copy() # Avoid SettingWithCopyWarning
+            events_copy = events.copy()  # Avoid SettingWithCopyWarning
             events_copy["timestamp"] = pd.to_datetime(events_copy["timestamp"])
             events_for_processing = events_copy
         else:
@@ -316,7 +316,7 @@ class StatsFeaturesCalculator(Calculator):
             # Part 1: Original Count Features
             for column in self._columns:
                 num_unique_for_col = len(self._unique_values[column])
-                target_feature_slice = features[pointer : pointer + num_unique_for_col]
+                target_feature_slice = features[pointer: pointer + num_unique_for_col]
                 values_in_window_for_col = events_in_window_df[column].to_numpy()
                 for k, unique_val_overall in enumerate(self._unique_values[column]):
                     count = np.sum(values_in_window_for_col == unique_val_overall)
@@ -326,7 +326,7 @@ class StatsFeaturesCalculator(Calculator):
             # Part 2: TF-like Features (normalized counts for single columns)
             for column in self._columns:
                 num_unique_for_col = len(self._unique_values[column])
-                target_feature_slice = features[pointer : pointer + num_unique_for_col]
+                target_feature_slice = features[pointer: pointer + num_unique_for_col]
                 values_in_window_for_col = events_in_window_df[column].to_numpy()
                 counts_for_unique_vals = np.zeros(num_unique_for_col, dtype=EMBEDDINGS_DTYPE)
                 for k, unique_val_overall in enumerate(self._unique_values[column]):
@@ -335,7 +335,7 @@ class StatsFeaturesCalculator(Calculator):
                 if sum_counts_of_top_n_vals > 0:
                     target_feature_slice[:] = counts_for_unique_vals / sum_counts_of_top_n_vals
                 else:
-                    target_feature_slice[:] = 0.0 # Ensure this is float if EMBEDDINGS_DTYPE is float
+                    target_feature_slice[:] = 0.0  # Ensure this is float if EMBEDDINGS_DTYPE is float
                 pointer += num_unique_for_col
 
             # Part 3: Interaction Count Features (pairwise columns)
@@ -348,7 +348,7 @@ class StatsFeaturesCalculator(Calculator):
                         unique_vals_c1 = self._unique_values[col1_name]
                         unique_vals_c2 = self._unique_values[col2_name]
                         num_interactions = len(unique_vals_c1) * len(unique_vals_c2)
-                        target_feature_slice = features[pointer : pointer + num_interactions]
+                        target_feature_slice = features[pointer: pointer + num_interactions]
                         interaction_feature_idx = 0
                         col1_data_in_window = events_in_window_df[col1_name].to_numpy()
                         col2_data_in_window = events_in_window_df[col2_name].to_numpy()
@@ -359,11 +359,11 @@ class StatsFeaturesCalculator(Calculator):
                                 target_feature_slice[interaction_feature_idx] = count
                                 interaction_feature_idx += 1
                         pointer += num_interactions
-            
+
             # Part 4: Recency Features
             for column in self._columns:
                 num_unique_for_col = len(self._unique_values[column])
-                target_feature_slice = features[pointer : pointer + num_unique_for_col]
+                target_feature_slice = features[pointer: pointer + num_unique_for_col]
                 # Make sure to use the original 'timestamp' column from events_in_window_df
                 # which has already been processed for datetime type
                 col_events_in_window = events_in_window_df[[column, "timestamp"]]
@@ -374,24 +374,24 @@ class StatsFeaturesCalculator(Calculator):
                         # Ensure _max_date and last_occurrence_timestamp are compatible (e.g. both naive or both aware)
                         # Assuming _max_date is naive if timestamps in data are naive after pd.to_datetime
                         days_since_last = (self._max_date - last_occurrence_timestamp).days
-                        target_feature_slice[k] = 1.0 / (1.0 + max(0, days_since_last)) # max(0,..) in case of future timestamp
+                        target_feature_slice[k] = 1.0 / (1.0 + max(0, days_since_last))  # max(0,..) in case of future timestamp
                     else:
                         target_feature_slice[k] = 0.0
                 pointer += num_unique_for_col
 
             # Part 5: Diversity Features
             for column in self._columns:
-                target_feature_slice = features[pointer : pointer + 1] # Slice for a single feature
-                
+                target_feature_slice = features[pointer: pointer + 1]  # Slice for a single feature
+
                 # Get unique values observed in the window for the current column
                 observed_values_in_window = events_in_window_df[column].unique()
-                
+
                 # Find intersection with the globally important unique values for this column
                 interacted_overall_unique_in_window = set(observed_values_in_window).intersection(set(self._unique_values[column]))
                 num_distinct_interacted = len(interacted_overall_unique_in_window)
-                
+
                 total_overall_unique_for_col = len(self._unique_values[column])
-                
+
                 if total_overall_unique_for_col > 0:
                     target_feature_slice[0] = num_distinct_interacted / float(total_overall_unique_for_col)
                 else:
@@ -408,13 +408,14 @@ class StatsFeaturesCalculator(Calculator):
                     features[pointer + 3] = price_data_in_window.max()
                 else:
                     # If price data is all NaN or empty after dropna, fill with 0 or appropriate default
-                    features[pointer : pointer + 4] = 0.0 
+                    features[pointer: pointer + 4] = 0.0
                 pointer += 4
-            elif self._price_column: # Price column was expected but not found or all NaNs
-                features[pointer : pointer + 4] = 0.0 # Or some other default / NaN handling
+            elif self._price_column:  # Price column was expected but not found or all NaNs
+                features[pointer: pointer + 4] = 0.0  # Or some other default / NaN handling
                 pointer += 4
-                
+
         return features
+
 
 def _get_vector_from_string(string_representation_of_vector: str) -> np.ndarray:
     """
@@ -443,7 +444,7 @@ class MatrixFactorizationCalculator(Calculator):
     Calculator class for computing user embeddings through matrix factorization.
     """
 
-    def __init__(self, embedding_size=128, regularization=0.001, learning_rate=0.06, iterations=1000, patience=5, min_delta=1e-4):
+    def __init__(self, embedding_size=128, regularization=0.001, learning_rate=0.06, iterations=1, patience=6, min_delta=1e-4):
         self.embedding_size = embedding_size
         self.reg = regularization
         self.lr = learning_rate
@@ -458,7 +459,6 @@ class MatrixFactorizationCalculator(Calculator):
     def factorize_matrix(self, interaction_matrix: sp.csr_matrix) -> Tuple[np.ndarray, np.ndarray]:
         """Factorize using vectorized operations with numerical stability improvements"""
         n_users, n_items = interaction_matrix.shape
-
 
         # extract non‐zero indices and ratings
         users, items = interaction_matrix.nonzero()
@@ -476,7 +476,6 @@ class MatrixFactorizationCalculator(Calculator):
             logger.warning("No interactions found - returning random embeddings")
             return user_embeddings.astype(EMBEDDINGS_DTYPE), item_embeddings.astype(EMBEDDINGS_DTYPE)
 
-        
         iters, lr, reg = self.iterations, self.lr, self.reg
         logger.info(f"Running SGD for {iters} iterations (lr={lr}, reg={reg})")
 
@@ -495,20 +494,20 @@ class MatrixFactorizationCalculator(Calculator):
 
                 preds = np.sum(user_embeddings[bu] * item_embeddings[bi], axis=1)
                 errs = br - preds
-                
+
                 total_loss += (
                     np.sum(errs ** 2)
-                    + reg * np.sum(user_embeddings[bu] ** 2) 
+                    + reg * np.sum(user_embeddings[bu] ** 2)
                     + reg * np.sum(item_embeddings[bi] ** 2)
                 )
-                
+
                 # update with gradient clipping
                 for j, (u, i, e) in enumerate(zip(bu, bi, errs)):
                     u_grad = e * item_embeddings[i] - reg * user_embeddings[u]
                     i_grad = e * user_embeddings[u] - reg * item_embeddings[i]
                     user_embeddings[u] += lr * np.clip(u_grad, -1, 1)
                     item_embeddings[i] += lr * np.clip(i_grad, -1, 1)
-            
+
             # log average loss for the epoch
             avg_loss = total_loss / nnz
             logger.info(f"Epoch {epoch + 1}/{iters}, Avg Loss: {avg_loss:.4f}")
@@ -522,7 +521,6 @@ class MatrixFactorizationCalculator(Calculator):
                 if patience_counter >= self.patience:
                     logger.info(f"Early stopping at epoch {epoch + 1} with loss {best_loss:.4f}")
                     break
-
 
         total = time.time() - start
         logger.info(f"MF done in {total:.1f}s")
@@ -542,7 +540,7 @@ class MatrixFactorizationCalculator(Calculator):
             # build and cache
             logger.info("No cached interaction matrix found, creating a new one")
             client_ids = events["client_id"].unique()
-            item_ids   = events["sku"].unique()
+            item_ids = events["sku"].unique()
             interaction_matrix, client_idx_map = create_interaction_matrix(
                 events, client_ids, item_ids
             )

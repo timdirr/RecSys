@@ -51,7 +51,6 @@ def create_embeddings(
     num_days: List[int],
     top_n: int,
     relevant_client_ids: np.ndarray,
-    filter_relevant_clients: bool = True,
     use_autoencoder_latent: bool = False,
     use_autoencoder_full: bool = False,
     autencoder_hidden_dim: int = 1024,
@@ -82,6 +81,7 @@ def create_embeddings(
         Tuple[np.ndarray, np.ndarray] : generated feature matrix and the list of all
         clients in two np.ndarray's.
     """
+    model = None
     if use_autoencoder_latent or autoencoder_model_path:
         model = EmbeddingsAutoencoder(hidden_dim=autencoder_hidden_dim)
         if autoencoder_model_path is None:
@@ -137,14 +137,13 @@ def create_embeddings(
             client_id_column="client_id",
             df=event_df,
             columns=EVENT_TYPE_TO_COLUMNS[event_type],  # These are for StatsFeatures primarily
-            filter_relevant_clients=filter_relevant_clients,
         )
 
     if use_matrix_factorization:
         aggregator.generate_matrix_factorization_embeddings()
 
     logger.info("Merging features into embeddings")
-    client_ids, embeddings = aggregator.merge_features(filter_relevant_clients, use_autoencoder_full, use_autoencoder_latent, model)
+    client_ids, embeddings = aggregator.merge_features(use_autoencoder_full, use_autoencoder_latent, model)
     return client_ids, embeddings
 
 
@@ -241,25 +240,17 @@ def main(params):
         relevant_client_ids=relevant_client_ids,
         use_matrix_factorization=params.use_matrix_factorization,
         embedding_size=params.embedding_size,
-        filter_relevant_clients=params.filter_relevant_clients,  # Set to True to filter only relevant clients
         use_autoencoder_latent=params.use_autoencoder_latent,
         use_autoencoder_full=params.use_autoencoder_full,
         autencoder_hidden_dim=params.autoencoder_hidden_dim,
         autoencoder_model_path=params.autoencoder_model_path
     )
     if not params.test_mode:
-        if not params.filter_relevant_clients:
-            save_embeddings(
-                client_ids=client_ids,
-                embeddings=embeddings,
-                embeddings_dir=os.path.join("autoencoder", embeddings_dir)
-            )
-        else:
-            save_embeddings(
-                client_ids=client_ids,
-                embeddings=embeddings,
-                embeddings_dir=embeddings_dir,
-            )
+        save_embeddings(
+            client_ids=client_ids,
+            embeddings=embeddings,
+            embeddings_dir=embeddings_dir,
+        )
 
 
 if __name__ == "__main__":
