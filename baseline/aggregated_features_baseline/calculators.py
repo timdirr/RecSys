@@ -444,7 +444,7 @@ class MatrixFactorizationCalculator(Calculator):
     Calculator class for computing user embeddings through matrix factorization.
     """
 
-    def __init__(self, embedding_size=128, regularization=0.001, learning_rate=0.06, iterations=1, patience=6, min_delta=1e-4):
+    def __init__(self, embedding_size=128, regularization=0.001, learning_rate=0.06, iterations=1000, patience=6, min_delta=1e-4):
         self.embedding_size = embedding_size
         self.reg = regularization
         self.lr = learning_rate
