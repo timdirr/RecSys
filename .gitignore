@@ -1,6 +1,8 @@
 __pycache__/
 data/
 data_submission/
-embeddings/
+*embeddings*/
 embeddings_submission/
 .neptune/
+*.pth
+savefiles/

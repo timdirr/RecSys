@@ -1,12 +1,20 @@
+import logging
 from typing import List, Tuple, Dict
 import numpy as np
 import pandas as pd
+import torch
 from tqdm import tqdm
+from baseline.aggregated_features_baseline.autoencoder import EmbeddingsAutoencoder
 from baseline.aggregated_features_baseline.calculators import (
     Calculator,
     StatsFeaturesCalculator,
     QueryFeaturesCalculator,
+<<<<<<< HEAD
     ProductEmbeddingFeaturesCalculator,
+=======
+    MonetaryFeaturesCalculator,  # Added
+    DiversityFeaturesCalculator  # Added
+>>>>>>> 3b6412496c729d0b34de4c40cdbc866f7ed31ba7
 )
 from baseline.aggregated_features_baseline.constants import (
     EventTypes,
@@ -125,7 +133,7 @@ class FeaturesAggregator:
     def get_calculator(
         self,
         event_type: EventTypes,
-        df: pd.DataFrame,
+        df: pd.DataFrame,  # df here is the sample df for the event type, used for setup
         columns: List[str],
     ) -> Calculator:
         """
@@ -133,11 +141,12 @@ class FeaturesAggregator:
 
          Args:
              event_type (EventTypes): type of an event
-             df (pd.DataFrame): dataframe corresponding to event type
+             df (pd.DataFrame): dataframe corresponding to event type. Can be empty.
              columns (List[str]): list of columns names to process
         Returns:
-             Calculator: object which conforms to calculator interface
+             Calculator: object which conforms to calculator interface or None if setup fails
         """
+<<<<<<< HEAD
         if event_type is EventTypes.SEARCH_QUERY:
             example_query_to_use = None  # Initialize to None
             if not df.empty and QUERY_COLUMN in df.columns and not df[QUERY_COLUMN].dropna().empty:
@@ -165,8 +174,33 @@ class FeaturesAggregator:
                 single_product_embedding=example_embedding_to_use,
             )
         else:
+=======
+        max_date = pd.NaT
+        if not df.empty and "timestamp" in df.columns:
+>>>>>>> 3b6412496c729d0b34de4c40cdbc866f7ed31ba7
             max_date = df["timestamp"].max()
-            unique_values = get_top_values(df, columns, self.top_n)
+        # If df is empty, max_date remains NaT. Calculators need to be robust to this for their windowing logic,
+        # or handle it by producing zero/default features if no valid max_date is available.
+
+        if event_type is EventTypes.SEARCH_QUERY:
+            single_query_val = "[]"  # Default if no queries or df is empty
+            # Check if df is not empty and has the required column with non-null values
+            if not df.empty and QUERY_COLUMN in df.columns and not df[QUERY_COLUMN].dropna().empty:
+                single_query_val = df[QUERY_COLUMN].dropna().iloc[0]
+            # else, single_query_val remains "[]", QueryFeaturesCalculator should handle this default
+
+            return QueryFeaturesCalculator(
+                query_column=QUERY_COLUMN,
+                single_query=single_query_val,
+                num_days=self.num_days,
+                max_date=max_date
+            )
+        elif event_type in [EventTypes.PRODUCT_BUY, EventTypes.ADD_TO_CART, EventTypes.REMOVE_FROM_CART]:
+            # These events have 'price' and 'category', 'sku'
+            # For StatsFeaturesCalculator, unique_values are important.
+            # If df is empty, get_top_values will return empty dict or dict with empty indices.
+            # StatsFeaturesCalculator needs to be robust to this.
+            unique_values = get_top_values(df, columns, self.top_n)  # df can be empty here
             return StatsFeaturesCalculator(
                 num_days=self.num_days,
                 max_date=max_date,
@@ -174,6 +208,29 @@ class FeaturesAggregator:
                 unique_values=unique_values,
                 price_column=None,  # Explicitly set to None, adjust if price features are needed for these event types
             )
+        elif event_type is EventTypes.PAGE_VISIT:
+            unique_values = get_top_values(df, columns, self.top_n)  # df can be empty here
+            return StatsFeaturesCalculator(
+                num_days=self.num_days,
+                max_date=max_date,
+                columns=columns,  # e.g. ['url']
+                unique_values=unique_values,
+            )
+        # It's crucial that all event types defined in EVENT_TYPE_TO_COLUMNS
+        # are handled above and return a valid Calculator instance.
+        # If an event_type is not covered, this method would implicitly return None,
+        # leading to the AttributeError.
+
+        # Fallback for any other event types not explicitly listed, though ideally all are covered.
+        # This ensures a calculator is always returned if event_type is valid.
+        logger.warning(f"Event type {event_type} not explicitly handled in get_calculator, using default StatsFeaturesCalculator.")
+        unique_values = get_top_values(df, columns, self.top_n)  # df can be empty
+        return StatsFeaturesCalculator(
+            num_days=self.num_days,
+            max_date=max_date,
+            columns=columns if columns else [],  # Ensure columns is a list
+            unique_values=unique_values,
+        )
 
     def _filter_events_to_relevant_clients(
         self,
@@ -190,10 +247,13 @@ class FeaturesAggregator:
         event_type: EventTypes,
         client_id_column: str,
         df: pd.DataFrame,
-        columns: List[str],
+        columns: List[str],  # Main columns for StatsFeatures or primary calculator
+        filter_relevant_clients: bool = True,
+        # Add new optional params for other calculators if needed, or handle them in a loop below
     ):
         """
-        The method generates features for all clients in client id column for given event type. Features are stored in the class instance dictionary attributes.
+        The method generates features for all clients in client id column for given event type.
+        Features are stored in the class instance dictionary attributes.
 
         Args:
             event_type (EventTypes): type of an event.
@@ -202,41 +262,218 @@ class FeaturesAggregator:
             columns (List[str]): Columns to be used for feature generation, e.g., 'brand' to aggregate client id events with a product of a given brand.
         """
 
-        df = self._filter_events_to_relevant_clients(df)
+        if df.empty:
+            logger.info(f"DataFrame for {event_type.value} is empty. Skipping feature generation.")
+            # Ensure feature sizes are updated to 0 if no calculator is run
+            # This might need a more robust way to handle if an event type has no data at all.
+            # For now, if df is empty, no calculator is made, no features_size updated for this specific call.
+            # The _get_features method handles returning zeros if an event_type key is missing from _features_sizes.
+            return
 
-        calculator = self.get_calculator(
+        df_filtered = self._filter_events_to_relevant_clients(df) if filter_relevant_clients else df
+        if df_filtered.empty:
+            logger.info(f"DataFrame for {event_type.value} is empty after filtering relevant clients. Skipping.")
+            return
+
+        # --- Standard StatsFeatures/QueryFeatures based on event_type ---
+        # This part remains largely the same, but the calculator might be different now (e.g. time-windowed QueryFeatures)
+        main_calculator = self.get_calculator(
             event_type=event_type,
-            df=df,
+            df=df_filtered,  # Use filtered df to get representative single_query or max_date
             columns=columns,
         )
-        self._update_features_sizes(
-            event_type=event_type, features_size=calculator.features_size
-        )
-        for client_id, events in tqdm(df.groupby(client_id_column)):
-            assert isinstance(client_id, int)
-            features = calculator.compute_features(events=events)
-            self._update_features(
-                event_type=event_type,
-                client_id=client_id,
-                features=features,
-            )
+
+        # Store features size for the main calculator for this event type
+        # If merging features later, need a way to distinguish or sum these.
+        # For now, let's assume one primary feature vector per event type,
+        # and additional features are appended or handled distinctly.
+        # Let's use a suffix for feature size keys if we have multiple feature types per event_type.
+        # Or, the calculator itself returns a dict of features {feature_name: np.array}
+        # For simplicity now, let's assume each call to generate_features for an event_type
+        # produces one block of features. If we call it multiple times with different calculators
+        # for the same event_type, we need to manage that.
+
+        # Let's make a key for the features that includes the calculator type or a general name
+        # For now, the existing structure assumes one feature array per event_type in _aggregated_features.
+        # This will need to be adapted if we want to store multiple types of features (stats, monetary, diversity)
+        # separately and then concatenate them.
+
+        # Option 1: Each calculator type gets its own 'event_type' like key in _features_sizes and _aggregated_features.
+        # e.g., (EventTypes.PRODUCT_BUY, "stats"), (EventTypes.PRODUCT_BUY, "monetary")
+        # Option 2: Concatenate all features for an event_type into one array here.
+
+        # Let's try to keep it simple: one main calculator per call to generate_features.
+        # If we want monetary/diversity for PRODUCT_BUY, we'd call generate_features again with a different calculator.
+        # This means `_update_features_sizes` and `_update_features` would overwrite if not careful.
+        # We need to adjust how features are stored and merged.
+
+        self._update_features_sizes(event_type, main_calculator.features_size)
+
+        for client_id, events in tqdm(df_filtered.groupby(client_id_column), desc=f"Processing {event_type.value} (main)"):
+            if not isinstance(client_id, int):
+                # Convert client_id to int if it's not, e.g. if it's numpy.int64
+                client_id = int(client_id)
+            features = main_calculator.compute_features(events=events)
+            self._update_features(event_type, client_id, features)
+
+        # --- Monetary Features (for relevant event types) ---
+        if event_type in [EventTypes.PRODUCT_BUY, EventTypes.ADD_TO_CART]:  # REMOVE_FROM_CART might also be relevant
+            if 'price' in df_filtered.columns:
+                monetary_calculator = MonetaryFeaturesCalculator(
+                    num_days=self.num_days,
+                    max_date=df_filtered["timestamp"].max(),  # Use max_date from filtered_df
+                    price_column='price'
+                )
+                # We need a new key for these features in _features_sizes and _aggregated_features
+                # Let's use a derived key or add a parameter to _update_features_sizes and _update_features
+                monetary_feature_key = f"{event_type.value}_monetary"
+                self._features_sizes[monetary_feature_key] = monetary_calculator.features_size
+
+                for client_id, events in tqdm(df_filtered.groupby(client_id_column), desc=f"Processing {event_type.value} (monetary)"):
+                    if not isinstance(client_id, int):
+                        client_id = int(client_id)
+                    features = monetary_calculator.compute_features(events=events)
+                    # Storing monetary features under a new key
+                    self._aggregated_features.setdefault(client_id, {})[monetary_feature_key] = features
+            else:
+                logger.warning(f"Price column not found for {event_type.value}, skipping monetary features.")
+
+        # --- Diversity Features (for relevant event types and columns) ---
+        # Determine columns for diversity based on event type
+        diversity_cols_map = {
+            EventTypes.PRODUCT_BUY: ['sku', 'category'],
+            EventTypes.ADD_TO_CART: ['sku', 'category'],
+            EventTypes.PAGE_VISIT: ['url'],  # Or parse URL for domain/path diversity
+            EventTypes.SEARCH_QUERY: []  # Query text diversity is complex, handled by embeddings avg for now
+        }
+        unique_count_columns_for_event = diversity_cols_map.get(event_type, [])
+
+        if unique_count_columns_for_event:
+            # Check if all columns actually exist in the dataframe
+            actual_diversity_cols = [col for col in unique_count_columns_for_event if col in df_filtered.columns]
+            if not actual_diversity_cols:
+                logger.info(f"None of the specified diversity columns {unique_count_columns_for_event} found in {event_type.value}. Skipping diversity features.")
+            else:
+                diversity_calculator = DiversityFeaturesCalculator(
+                    num_days=self.num_days,
+                    max_date=df_filtered["timestamp"].max(),
+                    unique_count_columns=actual_diversity_cols
+                )
+                if diversity_calculator.features_size > 0:
+                    diversity_feature_key = f"{event_type.value}_diversity"
+                    self._features_sizes[diversity_feature_key] = diversity_calculator.features_size
+
+                    for client_id, events in tqdm(df_filtered.groupby(client_id_column), desc=f"Processing {event_type.value} (diversity)"):
+                        if not isinstance(client_id, int):
+                            client_id = int(client_id)
+                        features = diversity_calculator.compute_features(events=events)
+                        self._aggregated_features.setdefault(client_id, {})[diversity_feature_key] = features
+                else:
+                    logger.info(f"Diversity calculator for {event_type.value} has 0 feature size. Skipping.")
 
     def merge_features(
         self,
+        filter_relevant_clients: bool = True,
+        use_autoencoder_full: bool = False,
+        use_autoencoder_latent: bool = False,
+        model: EmbeddingsAutoencoder = None,
     ) -> Tuple[np.ndarray, np.ndarray]:
         """
-        Merges feature arrays for different event types into embeddings. Computes client ids by collecting all keys of attribute dictionary.
+        Merges feature arrays for different event types and feature sets into embeddings.
         """
-        client_ids = []
-        embeddings = []
-        for client_id in tqdm(self._aggregated_features.keys()):
-            client_ids.append(client_id)
+        client_ids_list = []
+        embeddings_list = []
+
+        # Define the order of features to ensure consistency
+        # This should include the main event types and the new feature types (monetary, diversity)
+        # The keys in self._features_sizes will now include strings like "product_buy_monetary"
+
+        # It's crucial to define a fixed order for concatenation.
+        # We can iterate through EVENT_TYPE_TO_COLUMNS for base features,
+        # then append monetary and diversity features in a defined order.
+
+        ordered_feature_keys = []
+        for et in EVENT_TYPE_TO_COLUMNS.keys():  # Original event types
+            if et in self._features_sizes:  # Check if features were generated (e.g. df wasn't empty)
+                ordered_feature_keys.append(et)
+            # Add monetary and diversity keys if they exist for this event type
+            monetary_key = f"{et.value}_monetary"
+            if monetary_key in self._features_sizes:
+                ordered_feature_keys.append(monetary_key)
+            diversity_key = f"{et.value}_diversity"
+            if diversity_key in self._features_sizes:
+                ordered_feature_keys.append(diversity_key)
+
+        # Fallback for any keys in _features_sizes not caught by the above logic (e.g. if some event types are not in EVENT_TYPE_TO_COLUMNS but have features)
+        # This should ideally not happen if EVENT_TYPE_TO_COLUMNS is comprehensive for primary features.
+        # For robustness, ensure all keys from _features_sizes are included in some order.
+        all_generated_feature_keys = set(self._features_sizes.keys())
+        current_ordered_set = set(ordered_feature_keys)
+        missing_keys = sorted(list(all_generated_feature_keys - current_ordered_set))  # Sort for consistency
+        ordered_feature_keys.extend(missing_keys)
+
+        # Update _total_dimension based on the actual feature keys for which sizes are available
+        self._total_dimension_val = sum(self._features_sizes.get(key, 0) for key in ordered_feature_keys)
+        logger.info(f"Total embedding dimension will be: {self._total_dimension_val}")
+        logger.info(f"Feature keys in order: {ordered_feature_keys}")
+
+        if filter_relevant_clients:
+            iterator = tqdm(self._relevant_client_ids, desc="Merging features for relevant clients")
+        else:
+            iterator = tqdm(self._aggregated_features.keys(), desc="Merging features for all clients")
+
+        # Iterate through relevant client IDs to ensure all are included, even if they have no events for some types
+        for client_id in iterator:
+            client_id = int(client_id)  # Ensure consistent type
+            client_ids_list.append(client_id)
             embeddings_for_client: List[np.ndarray] = []
-            for event_type in EVENT_TYPE_TO_COLUMNS.keys():
-                features = self._get_features(
-                    client_id=client_id, event_type=event_type
-                )
+
+            client_feature_map = self._aggregated_features.get(client_id, {})
+
+            for feature_key in ordered_feature_keys:
+                feature_size = self._features_sizes.get(feature_key, 0)
+                if feature_size == 0:  # Skip if this feature type has size 0 (e.g. diversity for search)
+                    continue
+
+                features = client_feature_map.get(feature_key, np.zeros(feature_size, dtype=EMBEDDINGS_DTYPE))
                 embeddings_for_client.append(features)
-            embedding_for_client: np.ndarray = np.concatenate(embeddings_for_client)
-            embeddings.append(embedding_for_client)
-        return np.array(client_ids), np.array(embeddings)
+
+            if not embeddings_for_client:  # Should not happen if _total_dimension_val > 0
+                # This means client has no features at all, create a zero vector of total dimension
+                embedding_for_client: np.ndarray = np.zeros(self._total_dimension_val, dtype=EMBEDDINGS_DTYPE)
+            else:
+                embedding_for_client: np.ndarray = np.concatenate(embeddings_for_client)
+
+            if use_autoencoder_latent and model:
+                # If using autoencoder latent space, pass the concatenated vector through the model
+                _, embedding_for_client = model(torch.from_numpy(embedding_for_client.reshape(1, -1).astype(np.float32)))
+                embedding_for_client = embedding_for_client.detach().cpu().numpy()[0].astype(EMBEDDINGS_DTYPE)
+            elif use_autoencoder_full and model:
+                # If using full autoencoder, pass through the model to get the full embedding
+                embedding_for_client, _ = model(torch.from_numpy(embedding_for_client.reshape(1, -1).astype(np.float32)))
+                embedding_for_client = embedding_for_client.detach().cpu().numpy()[0].astype(EMBEDDINGS_DTYPE)
+
+            # # Ensure the concatenated vector matches the expected total dimension
+            # if embedding_for_client.shape[0] != self._total_dimension_val:
+            #     # This indicates a mismatch, pad with zeros or log error
+            #     # For now, pad with zeros to the expected dimension if shorter, or truncate if longer (less ideal)
+            #     logger.warning(f"Embedding shape mismatch for client {client_id}. Expected {self._total_dimension_val}, got {embedding_for_client.shape[0]}. Padding/truncating.")
+            #     # Create a zero vector of the correct size
+            #     correct_shape_embedding = np.zeros(self._total_dimension_val, dtype=EMBEDDINGS_DTYPE)
+            #     # Copy the existing data, truncating or leaving zeros if shorter
+            #     copy_len = min(embedding_for_client.shape[0], self._total_dimension_val)
+            #     correct_shape_embedding[:copy_len] = embedding_for_client[:copy_len]
+            #     embeddings_list.append(correct_shape_embedding)
+            # else:
+            embeddings_list.append(embedding_for_client)
+
+        if not client_ids_list:  # No relevant clients processed
+            return np.array([]), np.array([])
+
+        return np.array(client_ids_list), np.array(embeddings_list, dtype=EMBEDDINGS_DTYPE)
+
+
+# Add logger if not already present at the top of the file
+logger = logging.getLogger(__name__)
+# Ensure logger is configured (e.g., basicConfig in main script or here if run standalone)
+# logging.basicConfig(level=logging.INFO) # Or rely on external configuration
