@@ -9,8 +9,7 @@ from baseline.aggregated_features_baseline.calculators import (
     Calculator,
     StatsFeaturesCalculator,
     QueryFeaturesCalculator,
-    MonetaryFeaturesCalculator,  # Added
-    DiversityFeaturesCalculator  # Added
+    ProductEmbeddingFeaturesCalculator,
 )
 from baseline.aggregated_features_baseline.constants import (
     EventTypes,
@@ -149,53 +148,41 @@ class FeaturesAggregator:
         # or handle it by producing zero/default features if no valid max_date is available.
 
         if event_type is EventTypes.SEARCH_QUERY:
-            single_query_val = "[]"  # Default if no queries or df is empty
-            # Check if df is not empty and has the required column with non-null values
+            example_query_to_use = None  # Initialize to None
             if not df.empty and QUERY_COLUMN in df.columns and not df[QUERY_COLUMN].dropna().empty:
-                single_query_val = df[QUERY_COLUMN].dropna().iloc[0]
-            # else, single_query_val remains "[]", QueryFeaturesCalculator should handle this default
-
+                example_query_to_use = df[QUERY_COLUMN].dropna().iloc[0]
+            
+            # QueryFeaturesCalculator must be able to handle example_query_to_use being None
+            # if df is empty or QUERY_COLUMN is not suitable.
             return QueryFeaturesCalculator(
-                query_column=QUERY_COLUMN,
-                single_query=single_query_val,
-                num_days=self.num_days,
-                max_date=max_date
+                query_column=QUERY_COLUMN, single_query=example_query_to_use
             )
-        elif event_type in [EventTypes.PRODUCT_BUY, EventTypes.ADD_TO_CART, EventTypes.REMOVE_FROM_CART]:
-            # These events have 'price' and 'category', 'sku'
-            # For StatsFeaturesCalculator, unique_values are important.
-            # If df is empty, get_top_values will return empty dict or dict with empty indices.
-            # StatsFeaturesCalculator needs to be robust to this.
-            unique_values = get_top_values(df, columns, self.top_n)  # df can be empty here
+
+        elif event_type.value == "add_to_cart" or event_type.value == "view_item":  # User to finalize this condition
+            product_embedding_col_name = EVENT_TYPE_TO_COLUMNS[EventTypes.ADD_TO_CART][0] 
+            # Example: product_embedding_col_name = "your_actual_product_embedding_column"
+
+            example_embedding_to_use = None  # Initialize to None
+            if not df.empty and product_embedding_col_name in df.columns and not df[product_embedding_col_name].dropna().empty:
+                try:
+                    example_embedding_to_use = df[product_embedding_col_name].dropna().iloc[0]
+                except Exception:
+                    # Handle cases where accessing iloc[0] might fail or column is not as expected
+                    example_embedding_to_use = None
+            return ProductEmbeddingFeaturesCalculator(
+                product_embedding_column=product_embedding_col_name,
+                single_product_embedding=example_embedding_to_use,
+            )
+        else:
+            max_date = df["timestamp"].max()
+            unique_values = get_top_values(df, columns, self.top_n)
             return StatsFeaturesCalculator(
                 num_days=self.num_days,
                 max_date=max_date,
                 columns=columns,
                 unique_values=unique_values,
+                price_column=None,  # Explicitly set to None, adjust if price features are needed for these event types
             )
-        elif event_type is EventTypes.PAGE_VISIT:
-            unique_values = get_top_values(df, columns, self.top_n)  # df can be empty here
-            return StatsFeaturesCalculator(
-                num_days=self.num_days,
-                max_date=max_date,
-                columns=columns,  # e.g. ['url']
-                unique_values=unique_values,
-            )
-        # It's crucial that all event types defined in EVENT_TYPE_TO_COLUMNS
-        # are handled above and return a valid Calculator instance.
-        # If an event_type is not covered, this method would implicitly return None,
-        # leading to the AttributeError.
-
-        # Fallback for any other event types not explicitly listed, though ideally all are covered.
-        # This ensures a calculator is always returned if event_type is valid.
-        logger.warning(f"Event type {event_type} not explicitly handled in get_calculator, using default StatsFeaturesCalculator.")
-        unique_values = get_top_values(df, columns, self.top_n)  # df can be empty
-        return StatsFeaturesCalculator(
-            num_days=self.num_days,
-            max_date=max_date,
-            columns=columns if columns else [],  # Ensure columns is a list
-            unique_values=unique_values,
-        )
 
     def _filter_events_to_relevant_clients(
         self,
