@@ -6,6 +6,7 @@ from baseline.aggregated_features_baseline.calculators import (
     Calculator,
     StatsFeaturesCalculator,
     QueryFeaturesCalculator,
+    ProductEmbeddingFeaturesCalculator,
 )
 from baseline.aggregated_features_baseline.constants import (
     EventTypes,
@@ -138,8 +139,30 @@ class FeaturesAggregator:
              Calculator: object which conforms to calculator interface
         """
         if event_type is EventTypes.SEARCH_QUERY:
+            example_query_to_use = None  # Initialize to None
+            if not df.empty and QUERY_COLUMN in df.columns and not df[QUERY_COLUMN].dropna().empty:
+                example_query_to_use = df[QUERY_COLUMN].dropna().iloc[0]
+            
+            # QueryFeaturesCalculator must be able to handle example_query_to_use being None
+            # if df is empty or QUERY_COLUMN is not suitable.
             return QueryFeaturesCalculator(
-                query_column=QUERY_COLUMN, single_query=df.iloc[0][QUERY_COLUMN]
+                query_column=QUERY_COLUMN, single_query=example_query_to_use
+            )
+
+        elif event_type.value == "add_to_cart" or event_type.value == "view_item":  # User to finalize this condition
+            product_embedding_col_name = EVENT_TYPE_TO_COLUMNS[EventTypes.ADD_TO_CART][0] 
+            # Example: product_embedding_col_name = "your_actual_product_embedding_column"
+
+            example_embedding_to_use = None  # Initialize to None
+            if not df.empty and product_embedding_col_name in df.columns and not df[product_embedding_col_name].dropna().empty:
+                try:
+                    example_embedding_to_use = df[product_embedding_col_name].dropna().iloc[0]
+                except Exception:
+                    # Handle cases where accessing iloc[0] might fail or column is not as expected
+                    example_embedding_to_use = None
+            return ProductEmbeddingFeaturesCalculator(
+                product_embedding_column=product_embedding_col_name,
+                single_product_embedding=example_embedding_to_use,
             )
         else:
             max_date = df["timestamp"].max()
@@ -149,6 +172,7 @@ class FeaturesAggregator:
                 max_date=max_date,
                 columns=columns,
                 unique_values=unique_values,
+                price_column=None,  # Explicitly set to None, adjust if price features are needed for these event types
             )
 
     def _filter_events_to_relevant_clients(
