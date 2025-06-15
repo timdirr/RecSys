@@ -128,7 +128,7 @@ class FeaturesAggregator:
     def get_calculator(
         self,
         event_type: EventTypes,
-        df: pd.DataFrame,  # df here is the sample df for the event type, used for setup
+        df: pd.DataFrame, 
         columns: List[str],
     ) -> Calculator:
         """
@@ -144,8 +144,6 @@ class FeaturesAggregator:
         max_date = pd.NaT
         if not df.empty and "timestamp" in df.columns:
             max_date = df["timestamp"].max()
-        # If df is empty, max_date remains NaT. Calculators need to be robust to this for their windowing logic,
-        # or handle it by producing zero/default features if no valid max_date is available.
 
         if event_type is EventTypes.SEARCH_QUERY:
             example_query_to_use = "[]"  # Default to empty list string
@@ -160,9 +158,6 @@ class FeaturesAggregator:
                 except IndexError: # Should be caught by dropna().empty() but as safeguard
                     pass # keep default "[]"
 
-
-            # QueryFeaturesCalculator must be able to handle example_query_to_use being "[]"
-            # if df is empty or QUERY_COLUMN is not suitable.
             return QueryFeaturesCalculator(
                 query_column=QUERY_COLUMN, 
                 single_query=example_query_to_use,
@@ -170,25 +165,7 @@ class FeaturesAggregator:
                 max_date=max_date        # Pass max_date (which could be pd.NaT)
             )
 
-        # elif event_type.value == "add_to_cart" or event_type.value == "view_item":  # User to finalize this condition
-        #     product_embedding_col_name = EVENT_TYPE_TO_COLUMNS[EventTypes.ADD_TO_CART][0]
-        #     # Example: product_embedding_col_name = "your_actual_product_embedding_column"
-
-        #     example_embedding_to_use = None  # Initialize to None
-        #     if not df.empty and product_embedding_col_name in df.columns and not df[product_embedding_col_name].dropna().empty:
-        #         try:
-        #             example_embedding_to_use = df[product_embedding_col_name].dropna().iloc[0]
-        #         except Exception:
-        #             # Handle cases where accessing iloc[0] might fail or column is not as expected
-        #             example_embedding_to_use = None
-        #     return ProductEmbeddingFeaturesCalculator(
-        #         product_embedding_column=product_embedding_col_name,
-        #         single_product_embedding=example_embedding_to_use,
-        #     )
         else:
-            # For StatsFeaturesCalculator, max_date is already determined.
-            # If df was empty, max_date is pd.NaT.
-            # get_top_values should handle empty df correctly (returning empty dict).
             unique_values = {}
             if not df.empty: # only try to get top values if df is not empty
                 # Ensure all columns exist before trying to get top values
@@ -220,7 +197,6 @@ class FeaturesAggregator:
         client_id_column: str,
         df: pd.DataFrame,
         columns: List[str],  # Main columns for StatsFeatures or primary calculator
-        # Add new optional params for other calculators if needed, or handle them in a loop below
     ):
         """
         The method generates features for all clients in client id column for given event type.
@@ -264,14 +240,6 @@ class FeaturesAggregator:
         client_ids_list = []
         embeddings_list = []
 
-        # Define the order of features to ensure consistency
-        # This should include the main event types and the new feature types (monetary, diversity)
-        # The keys in self._features_sizes will now include strings like "product_buy_monetary"
-
-        # It's crucial to define a fixed order for concatenation.
-        # We can iterate through EVENT_TYPE_TO_COLUMNS for base features,
-        # then append monetary and diversity features in a defined order.
-
         ordered_feature_keys = []
         for et in EVENT_TYPE_TO_COLUMNS.keys():  # Original event types
             if et in self._features_sizes:  # Check if features were generated (e.g. df wasn't empty)
@@ -286,9 +254,7 @@ class FeaturesAggregator:
 
         print(f"Ordered feature keys before finalization: {ordered_feature_keys}")
 
-        # Fallback for any keys in _features_sizes not caught by the above logic (e.g. if some event types are not in EVENT_TYPE_TO_COLUMNS but have features)
-        # This should ideally not happen if EVENT_TYPE_TO_COLUMNS is comprehensive for primary features.
-        # For robustness, ensure all keys from _features_sizes are included in some order.
+        # Fallback for any keys in _features_sizes not caught by the above logic
         all_generated_feature_keys = set(self._features_sizes.keys())
         current_ordered_set = set(ordered_feature_keys)
         missing_keys = sorted(list(all_generated_feature_keys - current_ordered_set))  # Sort for consistency
@@ -341,9 +307,6 @@ class FeaturesAggregator:
 
 
 logger = logging.getLogger(__name__)
-# Ensure logger is configured (e.g., basicConfig in main script or here if run standalone)
-# logging.basicConfig(level=logging.INFO) # Or rely on external configuration
-
 
 class EnhancedFeaturesAggregator(FeaturesAggregator):
     """

@@ -168,10 +168,6 @@ class QueryFeaturesCalculator(Calculator):
         if parsed_queries.ndim == 1: # Handle case of single query list
             if parsed_queries.size == 0 : # if single query was '[]'
                  return features
-            # This case might occur if parse_to_array returns a 1D array and it's the only one.
-            # We expect a list of arrays, so np.array(...) should make it 2D if multiple,
-            # or keep it as an object array of arrays.
-            # If it's a flat array of numbers (e.g. single query [1,2,3]), stack it.
             if parsed_queries.shape[0] == self.query_size: # check if it's a single valid query
                  parsed_queries = np.array([parsed_queries])
 
@@ -188,9 +184,6 @@ class QueryFeaturesCalculator(Calculator):
 
         # Windowed averages
         if "timestamp" not in events.columns or pd.isna(self._max_date):
-            # Fill remaining windowed features with zeros if no timestamp or max_date
-            # The overall average is already computed.
-            # The features array is already initialized to zeros.
             return np.nan_to_num(features, nan=0.0, posinf=0.0, neginf=0.0)
 
 
@@ -209,12 +202,6 @@ class QueryFeaturesCalculator(Calculator):
             # Get indices of events within the window by finding corresponding indices in original queries df
             window_event_original_indices = timestamps[timestamps >= start_date].index
             
-            # Filter parsed_queries based on these original indices
-            # Need to map original queries.index to the 0..N-1 range of parsed_queries
-            # Assuming queries.index directly corresponds to the rows in parsed_queries before any re-indexing
-            
-            # Create a boolean mask for parsed_queries
-            # This assumes queries.index are unique and can map to parsed_queries' rows
             mask = queries.index.isin(window_event_original_indices)
             window_queries = parsed_queries[mask]
 
@@ -244,10 +231,6 @@ class StatsFeaturesCalculator(Calculator):
         return size
 
     def compute_features(self, events: pd.DataFrame) -> np.ndarray:
-        # Handle case where calculator might be initialized but no relevant columns or unique values found
-        # The features_size property should reflect the actual size based on _columns and _unique_values.
-        # Initialize features array based on the dynamic size from features_size property.
-        
         features = np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
 
         if events.empty:
@@ -259,8 +242,6 @@ class StatsFeaturesCalculator(Calculator):
         if self.features_size == 1:
             return features
 
-        # Proceed with windowed features only if there are columns and unique values to process
-        # and if timestamps are available and max_date is valid.
         if not self._columns or not self._unique_values or "timestamp" not in events.columns or pd.isna(self._max_date):
             # Overall count is set. Other features (windowed) remain zero.
             return features
@@ -269,12 +250,9 @@ class StatsFeaturesCalculator(Calculator):
         timestamps = events["timestamp"].sort_values() 
 
         for days in self._num_days:
-            # If _max_date is NaT, this loop for days should effectively not run or calculations within it should be skipped.
-            # The check pd.isna(self._max_date) above handles this for all windowed features.
             start_date = self._max_date - timedelta(days=days)
             
             # Find indices of events within the current time window using sorted timestamps
-            # searchsorted gives the insertion point, so events from this index onwards are >= start_date
             idx_after_start_date = timestamps.searchsorted(start_date)
             
             # These are the original DataFrame indices of the events in the window
@@ -283,11 +261,6 @@ class StatsFeaturesCalculator(Calculator):
             for column in self._columns:
                 # Ensure column exists in _unique_values and has entries
                 if column not in self._unique_values or not hasattr(self._unique_values[column], '__len__') or len(self._unique_values[column]) == 0:
-                    # If this column was expected to contribute to features_size but has no unique values,
-                    # its segment in features array should remain zero.
-                    # The pointer needs to advance by the number of unique values defined for this column (even if 0).
-                    # This is implicitly handled if len(self._unique_values.get(column, [])) was used in features_size.
-                    # Let's ensure pointer advances correctly based on features_size logic.
                     num_unique_for_col_in_setup = len(self._unique_values.get(column, []))
                     pointer += num_unique_for_col_in_setup
                     continue
@@ -305,26 +278,11 @@ class StatsFeaturesCalculator(Calculator):
                         
                         # Map these counts to the feature vector segment for this column & window
                         for val, count in zip(unique_in_window, counts_in_window):
-                            # Find where 'val' is in the pre-defined top N unique values for this column
                             match_indices_in_setup_list = np.where(current_col_unique_vals_from_setup == val)[0]
                             if match_indices_in_setup_list.size > 0:
                                 feature_idx_in_col_segment = match_indices_in_setup_list[0]
-                                # The 'pointer' is at the start of the block for [col1_val1, col1_val2... col2_val1...] for the current window
-                                # So, pointer + feature_idx_in_col_segment is the specific feature slot.
-                                features[pointer + feature_idx_in_col_segment] += count # Accumulate counts if events are processed in chunks (not the case here per client)
-                                                                                        # Or just assign if features are for one client's window.
-                                                                                        # Given it's +=, implies accumulation or a mistake.
-                                                                                        # It should be an assignment for a given (client, event_type, window, column, value).
-                                                                                        # Let's assume it should be direct assignment for this window's count.
-                                                                                        # However, the outer loop is per 'days', so this pointer is for the start of current 'days' block.
-                                                                                        # The features array is for ONE client.
-                                                                                        # The pointer logic needs to be:
-                                                                                        # features[base_offset_for_this_window + offset_for_this_column + feature_idx_in_col_segment]
-                                                                                        # The current 'pointer' is effectively base_offset_for_this_window + offset_for_this_column.
-                                                                                        # This seems okay if pointer is managed correctly across columns within a window.
 
-                # Advance pointer by the number of unique values for this column (as defined in setup)
-                # This happens regardless of whether data was found in the window, to keep alignment.
+                                features[pointer + feature_idx_in_col_segment] += count 
                 pointer += num_unique_for_col_in_setup
         
         return np.nan_to_num(features, nan=0.0, posinf=0.0, neginf=0.0).astype(EMBEDDINGS_DTYPE)
