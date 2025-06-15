@@ -9,7 +9,6 @@ from baseline.aggregated_features_baseline.calculators import (
     Calculator,
     StatsFeaturesCalculator,
     QueryFeaturesCalculator,
-    ProductEmbeddingFeaturesCalculator,
     MatrixFactorizationCalculator
 )
 from baseline.aggregated_features_baseline.constants import (
@@ -149,14 +148,26 @@ class FeaturesAggregator:
         # or handle it by producing zero/default features if no valid max_date is available.
 
         if event_type is EventTypes.SEARCH_QUERY:
-            example_query_to_use = None  # Initialize to None
+            example_query_to_use = "[]"  # Default to empty list string
             if not df.empty and QUERY_COLUMN in df.columns and not df[QUERY_COLUMN].dropna().empty:
-                example_query_to_use = df[QUERY_COLUMN].dropna().iloc[0]
+                # Attempt to get a valid query string, otherwise use default
+                try:
+                    # Ensure it's a string and basic format check if possible, or rely on parse_to_array
+                    potential_query = df[QUERY_COLUMN].dropna().iloc[0]
+                    if isinstance(potential_query, str) and potential_query.startswith('[') and potential_query.endswith(']'):
+                        example_query_to_use = potential_query
+                    # else: keep default "[]"
+                except IndexError: # Should be caught by dropna().empty() but as safeguard
+                    pass # keep default "[]"
 
-            # QueryFeaturesCalculator must be able to handle example_query_to_use being None
+
+            # QueryFeaturesCalculator must be able to handle example_query_to_use being "[]"
             # if df is empty or QUERY_COLUMN is not suitable.
             return QueryFeaturesCalculator(
-                query_column=QUERY_COLUMN, single_query=example_query_to_use
+                query_column=QUERY_COLUMN, 
+                single_query=example_query_to_use,
+                num_days=self.num_days,  # Pass num_days
+                max_date=max_date        # Pass max_date (which could be pd.NaT)
             )
 
         # elif event_type.value == "add_to_cart" or event_type.value == "view_item":  # User to finalize this condition
@@ -175,8 +186,16 @@ class FeaturesAggregator:
         #         single_product_embedding=example_embedding_to_use,
         #     )
         else:
-            max_date = df["timestamp"].max()
-            unique_values = get_top_values(df, columns, self.top_n)
+            # For StatsFeaturesCalculator, max_date is already determined.
+            # If df was empty, max_date is pd.NaT.
+            # get_top_values should handle empty df correctly (returning empty dict).
+            unique_values = {}
+            if not df.empty: # only try to get top values if df is not empty
+                # Ensure all columns exist before trying to get top values
+                valid_columns_for_top_values = [col for col in columns if col in df.columns]
+                if valid_columns_for_top_values:
+                     unique_values = get_top_values(df, valid_columns_for_top_values, self.top_n)
+            
             return StatsFeaturesCalculator(
                 num_days=self.num_days,
                 max_date=max_date,
@@ -312,18 +331,6 @@ class FeaturesAggregator:
                 # If using full autoencoder, pass through the model to get the full embedding
                 embedding_for_client, _ = model(torch.from_numpy(embedding_for_client.reshape(1, -1).astype(np.float32)))
                 embedding_for_client = embedding_for_client.detach().cpu().numpy()[0].astype(EMBEDDINGS_DTYPE)
-
-            # # Ensure the concatenated vector matches the expected total dimension
-            # if embedding_for_client.shape[0] != self._total_dimension_val:
-            #     # This indicates a mismatch, pad with zeros or log error
-            #     # For now, pad with zeros to the expected dimension if shorter, or truncate if longer (less ideal)
-            #     logger.warning(f"Embedding shape mismatch for client {client_id}. Expected {self._total_dimension_val}, got {embedding_for_client.shape[0]}. Padding/truncating.")
-            #     # Create a zero vector of the correct size
-            #     correct_shape_embedding = np.zeros(self._total_dimension_val, dtype=EMBEDDINGS_DTYPE)
-            #     # Copy the existing data, truncating or leaving zeros if shorter
-            #     copy_len = min(embedding_for_client.shape[0], self._total_dimension_val)
-            #     correct_shape_embedding[:copy_len] = embedding_for_client[:copy_len]
-            #     embeddings_list.append(correct_shape_embedding)
             # else:
             embeddings_list.append(embedding_for_client)
 
@@ -333,7 +340,6 @@ class FeaturesAggregator:
         return np.array(client_ids_list), np.array(embeddings_list, dtype=EMBEDDINGS_DTYPE)
 
 
-# Add logger if not already present at the top of the file
 logger = logging.getLogger(__name__)
 # Ensure logger is configured (e.g., basicConfig in main script or here if run standalone)
 # logging.basicConfig(level=logging.INFO) # Or rely on external configuration

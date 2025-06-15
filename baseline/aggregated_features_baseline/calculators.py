@@ -10,7 +10,7 @@ from tqdm import tqdm
 
 from abc import ABC, abstractmethod, abstractproperty
 from datetime import timedelta
-from typing import List, Tuple
+from typing import List, Tuple, Dict
 
 from baseline.aggregated_features_baseline.constants import (
     EMBEDDINGS_DTYPE,
@@ -33,7 +33,7 @@ def raise_err_if_incorrect_form(string_representation_of_vector: str):
     m = re.fullmatch(r"\[( *\d* *)*\]", string=string_representation_of_vector)
     if m is None:
         raise ValueError(
-            f"{string_representation_of_vector} is incorrect form of string representation of vector – correct form is: '[( *\d* *)*]'"
+            rf"{string_representation_of_vector} is incorrect form of string representation of vector – correct form is: '[( *\\d* *)*]'"
         )
 
 
@@ -121,11 +121,12 @@ class Calculator(ABC):
 class QueryFeaturesCalculator(Calculator):
     """
     Calculator class for computing query features for a search_query event type.
-    The feature vector includes the average and variance of all query embeddings 
-    from search_query events in user's history.
+    The feature vector is the average of all query embeddings from search_query events in user's history.
+    The feature vector is the average of all query embeddings from search_query events
+    in user\'s history, calculated for different time windows and overall.
     """
 
-    def __init__(self, query_column: str, single_query: str):
+    def __init__(self, query_column: str, single_query: str, num_days: List[int], max_date: pd.Timestamp):
         """
         Args:
             query_column (str): Name of column containing quantized text embeddings.
@@ -134,309 +135,296 @@ class QueryFeaturesCalculator(Calculator):
             max_date (pd.Timestamp): The latest event date in the training input data.
         """
         self.query_column = query_column
-        self.embedding_size = len(parse_to_array(single_query))
+        self.query_size = len(parse_to_array(single_query))
+        self._num_days = num_days
+        self._max_date = max_date
 
     @property
     def features_size(self) -> int:
-        # Mean and Variance for each embedding dimension
-        return self.embedding_size * 2
+        # For each time window + 1 for overall
+        return self.query_size * (len(self._num_days) + 1)
 
     def compute_features(self, events: pd.DataFrame) -> np.ndarray:
-        if events.empty or self.query_column not in events.columns or events[self.query_column].dropna().empty:
-            return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
-
-        quantized_query_representations = np.stack(
-            [
-                parse_to_array(string_representation_of_vector=v)
-                for v in events[self.query_column].dropna().values  # Ensure to drop NaNs
-            ],
-            axis=0,
-        )
-
-        if quantized_query_representations.ndim == 0:  # Should not happen with proper checks but as a safeguard
-            return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
-
-        mean_embeddings = quantized_query_representations.mean(axis=0)
-        var_embeddings = quantized_query_representations.var(axis=0)
-
-        return np.concatenate((mean_embeddings, var_embeddings)).astype(EMBEDDINGS_DTYPE)
-
-
-class ProductEmbeddingFeaturesCalculator(Calculator):
-    """
-    Calculator class for computing product embedding features.
-    The feature vector is the average of all product embeddings from relevant events in user's history.
-    """
-
-    def __init__(self, product_embedding_column: str, single_product_embedding: str):
         """
-        Args:
-            product_embedding_column (str): Name of column containing quantized product embeddings.
-            single_product_embedding (str): A sample string representation of a quantized (integer) product embedding vector.
+        Computes features for query events.
+        The feature vector is the average of all query embeddings from search_query events
+        in user's history, calculated for different time windows and overall.
         """
-        self.product_embedding_column = product_embedding_column
-        self.embedding_size = len(parse_to_array(single_product_embedding))
-
-    @property
-    def features_size(self) -> int:
-        return self.embedding_size
-
-    def compute_features(self, events: pd.DataFrame) -> np.ndarray:
-        if events.empty or self.product_embedding_column not in events.columns or events[self.product_embedding_column].dropna().empty:
+        if self.query_size == 0:
             return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
 
-        quantized_product_representations = np.stack(
-            [
-                parse_to_array(string_representation_of_vector=v)
-                for v in events[self.product_embedding_column].dropna().values  # Ensure to drop NaNs
-            ],
-            axis=0,
+        features = np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
+
+        if events.empty or self.query_column not in events.columns:
+            return features
+
+        queries = events[self.query_column].dropna()
+        if queries.empty:
+            return features
+
+        parsed_queries = np.array(
+            queries.apply(parse_to_array).tolist()
         )
+        if parsed_queries.ndim == 1: # Handle case of single query list
+            if parsed_queries.size == 0 : # if single query was '[]'
+                 return features
+            # This case might occur if parse_to_array returns a 1D array and it's the only one.
+            # We expect a list of arrays, so np.array(...) should make it 2D if multiple,
+            # or keep it as an object array of arrays.
+            # If it's a flat array of numbers (e.g. single query [1,2,3]), stack it.
+            if parsed_queries.shape[0] == self.query_size: # check if it's a single valid query
+                 parsed_queries = np.array([parsed_queries])
 
-        if quantized_product_representations.ndim == 0:  # Should not happen with proper checks but as a safeguard
-            return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
 
-        return quantized_product_representations.mean(axis=0).astype(EMBEDDINGS_DTYPE)
+        if parsed_queries.size == 0 or parsed_queries.shape[1] != self.query_size:
+             #This can happen if all queries were '[]' or invalid format after dropna
+             #Or if after parsing, the dimension doesn't match expected query_size
+            logger.warning(f"Query parsing resulted in unexpected shape: {parsed_queries.shape} for query_size {self.query_size}")
+            return features
+
+
+        # Overall average
+        features[: self.query_size] = np.mean(parsed_queries, axis=0)
+
+        # Windowed averages
+        if "timestamp" not in events.columns or pd.isna(self._max_date):
+            # Fill remaining windowed features with zeros if no timestamp or max_date
+            # The overall average is already computed.
+            # The features array is already initialized to zeros.
+            return np.nan_to_num(features, nan=0.0, posinf=0.0, neginf=0.0)
+
+
+        timestamps = events.loc[queries.index, "timestamp"].sort_values()
+
+        for i, days in enumerate(self._num_days):
+            start_idx_features = (i + 1) * self.query_size
+            end_idx_features = (i + 2) * self.query_size
+            
+            if pd.isna(self._max_date): # Should have been caught above, but as a safeguard
+                features[start_idx_features:end_idx_features] = np.zeros(self.query_size, dtype=EMBEDDINGS_DTYPE)
+                continue
+
+            start_date = self._max_date - timedelta(days=days)
+            
+            # Get indices of events within the window by finding corresponding indices in original queries df
+            window_event_original_indices = timestamps[timestamps >= start_date].index
+            
+            # Filter parsed_queries based on these original indices
+            # Need to map original queries.index to the 0..N-1 range of parsed_queries
+            # Assuming queries.index directly corresponds to the rows in parsed_queries before any re-indexing
+            
+            # Create a boolean mask for parsed_queries
+            # This assumes queries.index are unique and can map to parsed_queries' rows
+            mask = queries.index.isin(window_event_original_indices)
+            window_queries = parsed_queries[mask]
+
+            if window_queries.size > 0:
+                features[
+                    start_idx_features:end_idx_features
+                ] = np.mean(window_queries, axis=0)
+            # else, it remains zeros
+
+        return np.nan_to_num(features, nan=0.0, posinf=0.0, neginf=0.0)
 
 
 class StatsFeaturesCalculator(Calculator):
-    """
-    Calculator class for computing statistical features for a given event type.
-    The feature vector includes the count of occurrences of specified column values within given time windows in user's history.
-    Multiple time windows and columns combination can be used to create features.
-    It also includes TF-like scores, pairwise interaction features, recency features, diversity features, and monetary features.
-    """
-
-    def __init__(
-        self,
-        num_days: List[int],
-        max_date: pd.Timestamp,
-        columns: List[str],
-        unique_values: dict[str, pd.Index],
-        price_column: str | None = None,  # New parameter for monetary features
-    ):
-        """
-        Args:
-            num_days (List[int]): List of time windows (in days) for generating features.
-            max_date (datetime): The latest event date in the training input data.
-            columns (List[str]): Columns to be used for feature generation.
-            unique_values (Dict[List]): A dictionary with each key being a column name and
-            the corresponding value being a list of selected
-            number of top values for that column.
-            price_column (str, optional): Name of the column containing monetary values. Defaults to None.
-        """
+    def __init__(self, num_days: List[int], max_date: pd.Timestamp, columns: List[str], unique_values: Dict[str, pd.Index], price_column: str = None):
         self._num_days = num_days
         self._max_date = max_date
-        self._columns = columns
-        self._unique_values = unique_values
-        self._price_column = price_column
+        self._columns = columns if columns is not None else []
+        self._unique_values = unique_values if unique_values is not None else {}
+        # self.price_column = price_column # Not used in this version of StatsFeaturesCalculator's compute_features
 
     @property
     def features_size(self) -> int:
-        size = 1  # For total event count features[0]
-
-        size_per_time_window = 0
-        # Part 1: Original Count Features
-        for column in self._columns:
-            size_per_time_window += len(self._unique_values[column])
-
-        # Part 2: TF-like Features
-        for column in self._columns:
-            size_per_time_window += len(self._unique_values[column])
-
-        # Part 3: Interaction Count Features
-        num_cols = len(self._columns)
-        if num_cols >= 2:  # Interactions only if at least 2 columns
-            for i in range(num_cols):
-                for j in range(i + 1, num_cols):
-                    col1_name = self._columns[i]
-                    col2_name = self._columns[j]
-                    size_per_time_window += len(self._unique_values[col1_name]) * len(self._unique_values[col2_name])
-
-        # Part 4: Recency Features
-        for column in self._columns:
-            size_per_time_window += len(self._unique_values[column])
-
-        # Part 5: Diversity Features
-        size_per_time_window += len(self._columns)
-
-        # New Part 6: Monetary Features
-        if self._price_column:
-            size_per_time_window += 4  # Sum, Mean, Min, Max
-
-        size += size_per_time_window * len(self._num_days)
+        size = 0
+        if self._columns and self._unique_values:
+             size = sum((len(self._unique_values.get(column, [])) for column in self._columns if column in self._unique_values)) * len(self._num_days)
+        size += 1 # for the overall event count (features[0])
         return size
 
     def compute_features(self, events: pd.DataFrame) -> np.ndarray:
+        # Handle case where calculator might be initialized but no relevant columns or unique values found
+        # The features_size property should reflect the actual size based on _columns and _unique_values.
+        # Initialize features array based on the dynamic size from features_size property.
+        
         features = np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
-        if events.empty:
 
+        if events.empty:
+            return features # Already all zeros
+
+        features[0] = events.shape[0] # Overall event count for this event type for the user
+        
+        # If only overall count is to be computed (e.g. no columns, no unique values, or features_size is 1)
+        if self.features_size == 1:
             return features
 
-        features[0] = events.shape[0]
-        pointer = 1
+        # Proceed with windowed features only if there are columns and unique values to process
+        # and if timestamps are available and max_date is valid.
+        if not self._columns or not self._unique_values or "timestamp" not in events.columns or pd.isna(self._max_date):
+            # Overall count is set. Other features (windowed) remain zero.
+            return features
 
-        # Ensure 'timestamp' column is datetime
-        if not pd.api.types.is_datetime64_any_dtype(events["timestamp"]):
-            events_copy = events.copy()  # Avoid SettingWithCopyWarning
-            events_copy["timestamp"] = pd.to_datetime(events_copy["timestamp"])
-            events_for_processing = events_copy
-        else:
-            events_for_processing = events
+        pointer = 1 # Start filling from the first windowed feature slot
+        timestamps = events["timestamp"].sort_values() 
+
+        for days in self._num_days:
+            # If _max_date is NaT, this loop for days should effectively not run or calculations within it should be skipped.
+            # The check pd.isna(self._max_date) above handles this for all windowed features.
+            start_date = self._max_date - timedelta(days=days)
+            
+            # Find indices of events within the current time window using sorted timestamps
+            # searchsorted gives the insertion point, so events from this index onwards are >= start_date
+            idx_after_start_date = timestamps.searchsorted(start_date)
+            
+            # These are the original DataFrame indices of the events in the window
+            window_event_indices = timestamps.iloc[idx_after_start_date:].index
+            
+            for column in self._columns:
+                # Ensure column exists in _unique_values and has entries
+                if column not in self._unique_values or not hasattr(self._unique_values[column], '__len__') or len(self._unique_values[column]) == 0:
+                    # If this column was expected to contribute to features_size but has no unique values,
+                    # its segment in features array should remain zero.
+                    # The pointer needs to advance by the number of unique values defined for this column (even if 0).
+                    # This is implicitly handled if len(self._unique_values.get(column, [])) was used in features_size.
+                    # Let's ensure pointer advances correctly based on features_size logic.
+                    num_unique_for_col_in_setup = len(self._unique_values.get(column, []))
+                    pointer += num_unique_for_col_in_setup
+                    continue
+
+                current_col_unique_vals_from_setup = self._unique_values[column] # These are the top N values from training data
+                num_unique_for_col_in_setup = len(current_col_unique_vals_from_setup)
+                
+                if not window_event_indices.empty and column in events.columns:
+                    # Get data for the current column from events within the window
+                    window_events_for_col_data = events.loc[window_event_indices, column]
+                    
+                    if not window_events_for_col_data.empty:
+                        # Count occurrences of each value within the window's data for this column
+                        unique_in_window, counts_in_window = np.unique(window_events_for_col_data.dropna(), return_counts=True)
+                        
+                        # Map these counts to the feature vector segment for this column & window
+                        for val, count in zip(unique_in_window, counts_in_window):
+                            # Find where 'val' is in the pre-defined top N unique values for this column
+                            match_indices_in_setup_list = np.where(current_col_unique_vals_from_setup == val)[0]
+                            if match_indices_in_setup_list.size > 0:
+                                feature_idx_in_col_segment = match_indices_in_setup_list[0]
+                                # The 'pointer' is at the start of the block for [col1_val1, col1_val2... col2_val1...] for the current window
+                                # So, pointer + feature_idx_in_col_segment is the specific feature slot.
+                                features[pointer + feature_idx_in_col_segment] += count # Accumulate counts if events are processed in chunks (not the case here per client)
+                                                                                        # Or just assign if features are for one client's window.
+                                                                                        # Given it's +=, implies accumulation or a mistake.
+                                                                                        # It should be an assignment for a given (client, event_type, window, column, value).
+                                                                                        # Let's assume it should be direct assignment for this window's count.
+                                                                                        # However, the outer loop is per 'days', so this pointer is for the start of current 'days' block.
+                                                                                        # The features array is for ONE client.
+                                                                                        # The pointer logic needs to be:
+                                                                                        # features[base_offset_for_this_window + offset_for_this_column + feature_idx_in_col_segment]
+                                                                                        # The current 'pointer' is effectively base_offset_for_this_window + offset_for_this_column.
+                                                                                        # This seems okay if pointer is managed correctly across columns within a window.
+
+                # Advance pointer by the number of unique values for this column (as defined in setup)
+                # This happens regardless of whether data was found in the window, to keep alignment.
+                pointer += num_unique_for_col_in_setup
+        
+        return np.nan_to_num(features, nan=0.0, posinf=0.0, neginf=0.0).astype(EMBEDDINGS_DTYPE)
+
+class MonetaryFeaturesCalculator(Calculator):
+    """
+    Calculator for computing monetary features (count, sum, mean, min, max of price)
+    for events with a price column, across different time windows and overall.
+    """
+    def __init__(self, num_days: List[int], max_date: pd.Timestamp, price_column: str = "price"):
+        self._num_days = num_days
+        self._max_date = max_date
+        self.price_column = price_column
+        self._num_stats_per_window = 5 # count, sum, mean, min, max
+
+    @property
+    def features_size(self) -> int:
+        return (len(self._num_days) + 1) * self._num_stats_per_window
+
+    def compute_features(self, events: pd.DataFrame) -> np.ndarray:
+        if events.empty or self.price_column not in events.columns:
+            return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
+
+        features = np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
+        
+        prices = pd.to_numeric(events[self.price_column], errors='coerce').dropna()
+        if prices.empty:
+            return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
+            
+        timestamps = events.loc[prices.index, "timestamp"] # Align timestamps with valid prices
+
+        # Overall features
+        current_pointer = 0
+        features[current_pointer] = prices.count()
+        features[current_pointer+1] = prices.sum()
+        features[current_pointer+2] = prices.mean() if not prices.empty else 0
+        features[current_pointer+3] = prices.min() if not prices.empty else 0
+        features[current_pointer+4] = prices.max() if not prices.empty else 0
+        current_pointer += self._num_stats_per_window
+
+        # Per time window features
         for days in self._num_days:
             start_date = self._max_date - timedelta(days=days)
-            events_in_window_df = events_for_processing[events_for_processing["timestamp"] >= start_date]
+            window_prices = prices[timestamps >= start_date]
 
-            if events_in_window_df.empty:
-                # Advance pointer for all feature types for this empty time window
-                # Part 1: Original Count Features
-                for column in self._columns:
-                    pointer += len(self._unique_values[column])
-                # Part 2: TF-like Features
-                for column in self._columns:
-                    pointer += len(self._unique_values[column])
-                # Part 3: Interaction Count Features
-                num_cols = len(self._columns)
-                if num_cols >= 2:
-                    for i in range(num_cols):
-                        for j in range(i + 1, num_cols):
-                            col1_name = self._columns[i]
-                            col2_name = self._columns[j]
-                            pointer += len(self._unique_values[col1_name]) * len(self._unique_values[col2_name])
-                # Part 4: Recency Features
-                for column in self._columns:
-                    pointer += len(self._unique_values[column])
-                # Part 5: Diversity Features
-                pointer += len(self._columns)
-                # Part 6: Monetary Features
-                if self._price_column:
-                    pointer += 4
+            if not window_prices.empty:
+                features[current_pointer] = window_prices.count()
+                features[current_pointer+1] = window_prices.sum()
+                features[current_pointer+2] = window_prices.mean()
+                features[current_pointer+3] = window_prices.min()
+                features[current_pointer+4] = window_prices.max()
+            # If window_prices is empty, stats remain 0 for this window
+            current_pointer += self._num_stats_per_window
+            
+        return np.nan_to_num(features, nan=0.0, posinf=0.0, neginf=0.0).astype(EMBEDDINGS_DTYPE)
+
+class DiversityFeaturesCalculator(Calculator):
+    """
+    Calculator for computing diversity features (count of unique values for specified columns)
+    across different time windows and overall.
+    """
+    def __init__(self, num_days: List[int], max_date: pd.Timestamp, 
+                 unique_count_columns: List[str] = None):
+        self._num_days = num_days
+        self._max_date = max_date
+        self.unique_count_columns = unique_count_columns if unique_count_columns is not None else []
+
+    @property
+    def features_size(self) -> int:
+        if not self.unique_count_columns:
+            return 0
+        return (len(self._num_days) + 1) * len(self.unique_count_columns)
+
+    def compute_features(self, events: pd.DataFrame) -> np.ndarray:
+        if events.empty or not self.unique_count_columns:
+            return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
+
+        flat_features = []
+        timestamps = events["timestamp"] # Assuming "timestamp" column exists
+
+        for column_name in self.unique_count_columns:
+            if column_name not in events.columns or events[column_name].dropna().empty:
+                flat_features.extend(np.zeros(len(self._num_days) + 1, dtype=EMBEDDINGS_DTYPE))
                 continue
 
-            # Part 1: Original Count Features
-            for column in self._columns:
-                num_unique_for_col = len(self._unique_values[column])
-                target_feature_slice = features[pointer: pointer + num_unique_for_col]
-                values_in_window_for_col = events_in_window_df[column].to_numpy()
-                for k, unique_val_overall in enumerate(self._unique_values[column]):
-                    count = np.sum(values_in_window_for_col == unique_val_overall)
-                    target_feature_slice[k] = count
-                pointer += num_unique_for_col
+            valid_column_data = events[column_name].dropna()
+            aligned_timestamps = events.loc[valid_column_data.index, "timestamp"]
 
-            # Part 2: TF-like Features (normalized counts for single columns)
-            for column in self._columns:
-                num_unique_for_col = len(self._unique_values[column])
-                target_feature_slice = features[pointer: pointer + num_unique_for_col]
-                values_in_window_for_col = events_in_window_df[column].to_numpy()
-                counts_for_unique_vals = np.zeros(num_unique_for_col, dtype=EMBEDDINGS_DTYPE)
-                for k, unique_val_overall in enumerate(self._unique_values[column]):
-                    counts_for_unique_vals[k] = np.sum(values_in_window_for_col == unique_val_overall)
-                sum_counts_of_top_n_vals = np.sum(counts_for_unique_vals)
-                if sum_counts_of_top_n_vals > 0:
-                    target_feature_slice[:] = counts_for_unique_vals / sum_counts_of_top_n_vals
+            # Overall
+            flat_features.append(valid_column_data.nunique())
+            # Per window
+            for days in self._num_days:
+                start_date = self._max_date - timedelta(days=days)
+                window_data = valid_column_data[aligned_timestamps >= start_date]
+                if not window_data.empty:
+                    flat_features.append(window_data.nunique())
                 else:
-                    target_feature_slice[:] = 0.0  # Ensure this is float if EMBEDDINGS_DTYPE is float
-                pointer += num_unique_for_col
-
-            # Part 3: Interaction Count Features (pairwise columns)
-            num_cols = len(self._columns)
-            if num_cols >= 2:
-                for i in range(num_cols):
-                    for j in range(i + 1, num_cols):
-                        col1_name = self._columns[i]
-                        col2_name = self._columns[j]
-                        unique_vals_c1 = self._unique_values[col1_name]
-                        unique_vals_c2 = self._unique_values[col2_name]
-                        num_interactions = len(unique_vals_c1) * len(unique_vals_c2)
-                        target_feature_slice = features[pointer: pointer + num_interactions]
-                        interaction_feature_idx = 0
-                        col1_data_in_window = events_in_window_df[col1_name].to_numpy()
-                        col2_data_in_window = events_in_window_df[col2_name].to_numpy()
-                        for val1 in unique_vals_c1:
-                            mask_val1 = (col1_data_in_window == val1)
-                            for val2 in unique_vals_c2:
-                                count = np.sum(mask_val1 & (col2_data_in_window == val2))
-                                target_feature_slice[interaction_feature_idx] = count
-                                interaction_feature_idx += 1
-                        pointer += num_interactions
-
-            # Part 4: Recency Features
-            for column in self._columns:
-                num_unique_for_col = len(self._unique_values[column])
-                target_feature_slice = features[pointer: pointer + num_unique_for_col]
-                # Make sure to use the original 'timestamp' column from events_in_window_df
-                # which has already been processed for datetime type
-                col_events_in_window = events_in_window_df[[column, "timestamp"]]
-                for k, unique_val_overall in enumerate(self._unique_values[column]):
-                    specific_val_events = col_events_in_window[col_events_in_window[column] == unique_val_overall]
-                    if not specific_val_events.empty:
-                        last_occurrence_timestamp = specific_val_events["timestamp"].max()
-                        # Ensure _max_date and last_occurrence_timestamp are compatible (e.g. both naive or both aware)
-                        # Assuming _max_date is naive if timestamps in data are naive after pd.to_datetime
-                        days_since_last = (self._max_date - last_occurrence_timestamp).days
-                        target_feature_slice[k] = 1.0 / (1.0 + max(0, days_since_last))  # max(0,..) in case of future timestamp
-                    else:
-                        target_feature_slice[k] = 0.0
-                pointer += num_unique_for_col
-
-            # Part 5: Diversity Features
-            for column in self._columns:
-                target_feature_slice = features[pointer: pointer + 1]  # Slice for a single feature
-
-                # Get unique values observed in the window for the current column
-                observed_values_in_window = events_in_window_df[column].unique()
-
-                # Find intersection with the globally important unique values for this column
-                interacted_overall_unique_in_window = set(observed_values_in_window).intersection(set(self._unique_values[column]))
-                num_distinct_interacted = len(interacted_overall_unique_in_window)
-
-                total_overall_unique_for_col = len(self._unique_values[column])
-
-                if total_overall_unique_for_col > 0:
-                    target_feature_slice[0] = num_distinct_interacted / float(total_overall_unique_for_col)
-                else:
-                    target_feature_slice[0] = 0.0
-                pointer += 1
-
-            # New Part 6: Monetary Features
-            if self._price_column and self._price_column in events_in_window_df.columns:
-                price_data_in_window = events_in_window_df[self._price_column].dropna()
-                if not price_data_in_window.empty:
-                    features[pointer] = price_data_in_window.sum()
-                    features[pointer + 1] = price_data_in_window.mean()
-                    features[pointer + 2] = price_data_in_window.min()
-                    features[pointer + 3] = price_data_in_window.max()
-                else:
-                    # If price data is all NaN or empty after dropna, fill with 0 or appropriate default
-                    features[pointer: pointer + 4] = 0.0
-                pointer += 4
-            elif self._price_column:  # Price column was expected but not found or all NaNs
-                features[pointer: pointer + 4] = 0.0  # Or some other default / NaN handling
-                pointer += 4
-
-        return features
-
-
-def _get_vector_from_string(string_representation_of_vector: str) -> np.ndarray:
-    """
-    Converts string representation of vector to np.ndarray.
-
-    Args:
-        string_representation_of_vector (str): string representation of vector
-    Returns:
-        np.ndarray: vector
-    Raises:
-        ValueError: if string_representation_of_vector is in incorrect form
-    """
-    if not isinstance(string_representation_of_vector, str) or not re.fullmatch(
-        r"\[( *-?\\d+\\.?\\d* *)*\]", string_representation_of_vector  # Changed to raw string
-    ):
-        raise ValueError(
-            rf"{string_representation_of_vector} is incorrect form of string representation of vector – correct form is: '[( *\\d* *)*]'"  # Changed to raw f-string
-        )
-    return np.fromstring(
-        string_representation_of_vector.replace("[", "").replace("]", ""), dtype=EMBEDDINGS_DTYPE, sep=" "
-    )
+                    flat_features.append(0)
+        
+        return np.array(flat_features, dtype=EMBEDDINGS_DTYPE)
 
 
 class MatrixFactorizationCalculator(Calculator):
@@ -455,7 +443,12 @@ class MatrixFactorizationCalculator(Calculator):
 
     @property
     def features_size(self) -> int:
-        return self.embedding_size
+        size = 0
+        if self._columns and self._unique_values:
+             size = sum((len(self._unique_values[column]) for column in self._columns if column in self._unique_values and hasattr(self._unique_values[column], '__len__'))) * len(self._num_days)
+        size += 1 # for the overall event count (features[0])
+        return size
+
 
     def factorize_matrix(self, interaction_matrix: sp.csr_matrix) -> Tuple[np.ndarray, np.ndarray]:
         """Factorize using vectorized operations with numerical stability improvements"""
