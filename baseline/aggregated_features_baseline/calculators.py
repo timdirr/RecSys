@@ -444,13 +444,14 @@ class MatrixFactorizationCalculator(Calculator):
     Calculator class for computing user embeddings through matrix factorization.
     """
 
-    def __init__(self, embedding_size=128, regularization=0.001, learning_rate=0.06, iterations=1000, patience=6, min_delta=1e-4):
+    def __init__(self, embedding_size=128, regularization=0.001, learning_rate=0.06, iterations=1000, patience=3, min_delta=1e-4, batch_size = 10000):
         self.embedding_size = embedding_size
         self.reg = regularization
         self.lr = learning_rate
         self.iterations = iterations
         self.patience = patience
         self.min_delta = min_delta
+        self.batch_size = batch_size
 
     @property
     def features_size(self) -> int:
@@ -486,7 +487,7 @@ class MatrixFactorizationCalculator(Calculator):
         for epoch in range(iters):
             idx = np.random.permutation(nnz)
             u_shuf, i_shuf, r_shuf = users[idx], items[idx], ratings[idx]
-            batch_size = min(1000, nnz)
+            batch_size = min(self.batch_size, nnz)
             total_loss = 0.0
             for start_idx in tqdm(range(0, nnz, batch_size)):
                 end = start_idx + batch_size
