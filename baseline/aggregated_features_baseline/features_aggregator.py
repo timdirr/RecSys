@@ -9,6 +9,7 @@ from baseline.aggregated_features_baseline.calculators import (
     Calculator,
     StatsFeaturesCalculator,
     QueryFeaturesCalculator,
+    MatrixFactorizationCalculator,  # Added
     MonetaryFeaturesCalculator,  # Added
     DiversityFeaturesCalculator  # Added
 )
@@ -213,7 +214,6 @@ class FeaturesAggregator:
         client_id_column: str,
         df: pd.DataFrame,
         columns: List[str],  # Main columns for StatsFeatures or primary calculator
-        filter_relevant_clients: bool = True,
         # Add new optional params for other calculators if needed, or handle them in a loop below
     ):
         """
@@ -235,7 +235,7 @@ class FeaturesAggregator:
             # The _get_features method handles returning zeros if an event_type key is missing from _features_sizes.
             return
 
-        df_filtered = self._filter_events_to_relevant_clients(df) if filter_relevant_clients else df
+        df_filtered = self._filter_events_to_relevant_clients(df)
         if df_filtered.empty:
             logger.info(f"DataFrame for {event_type.value} is empty after filtering relevant clients. Skipping.")
             return
@@ -338,7 +338,6 @@ class FeaturesAggregator:
 
     def merge_features(
         self,
-        filter_relevant_clients: bool = True,
         use_autoencoder_full: bool = False,
         use_autoencoder_latent: bool = False,
         model: EmbeddingsAutoencoder = None,
@@ -382,10 +381,7 @@ class FeaturesAggregator:
         logger.info(f"Total embedding dimension will be: {self._total_dimension_val}")
         logger.info(f"Feature keys in order: {ordered_feature_keys}")
 
-        if filter_relevant_clients:
-            iterator = tqdm(self._relevant_client_ids, desc="Merging features for relevant clients")
-        else:
-            iterator = tqdm(self._aggregated_features.keys(), desc="Merging features for all clients")
+        iterator = tqdm(self._aggregated_features.keys(), desc="Merging features for all clients")
 
         # Iterate through relevant client IDs to ensure all are included, even if they have no events for some types
         for client_id in iterator:
@@ -436,6 +432,86 @@ class FeaturesAggregator:
             return np.array([]), np.array([])
 
         return np.array(client_ids_list), np.array(embeddings_list, dtype=EMBEDDINGS_DTYPE)
+
+
+class EnhancedFeaturesAggregator(FeaturesAggregator):
+    """
+    Enhanced version of FeaturesAggregator that incorporates Matrix Factorization
+    in addition to statistical features for generating user embeddings.
+    """
+
+    def __init__(
+        self,
+        num_days: List[int],
+        top_n: int,
+        relevant_client_ids: np.ndarray,
+        embedding_size: int = 128
+    ):
+        super().__init__(num_days, top_n, relevant_client_ids)
+        self.embedding_size = embedding_size
+        self.matrix_fact_calculator = MatrixFactorizationCalculator(embedding_size=embedding_size)
+
+        # Store all events by event type
+        self.all_events = {}
+        self.all_items = set()
+
+    def generate_features(
+        self,
+        event_type: EventTypes,
+        client_id_column: str,
+        df: pd.DataFrame,
+        columns: List[str],
+    ):
+        # First generate statistical features using parent method
+        super().generate_features(event_type, client_id_column, df, columns)
+
+        # Store event dataframes for matrix factorization
+        self.all_events[event_type] = df.copy()
+
+        # Collect all unique items if this is a product event
+        if 'sku' in df.columns:
+            self.all_items.update(df['sku'].unique())
+
+    def generate_matrix_factorization_embeddings(self):
+        """
+        Generate matrix factorization embeddings using all collected events.
+        """
+        if not self.all_items:
+            return  # No items to process
+
+        # Combine events with SKUs from different event types
+        combined_events = []
+        for event_type, df in self.all_events.items():
+            if 'sku' in df.columns:
+                # Add event_type column
+                df_with_type = df.copy()
+                df_with_type['event_type'] = event_type.value
+                combined_events.append(df_with_type)
+
+        if not combined_events:
+            return  # No relevant events
+
+        all_sku_events = pd.concat(combined_events)
+
+        # Create a new event type for matrix factorization
+        mf_event_type = EventTypes.MATRIX_FACTORIZATION
+        self._update_features_sizes(event_type=mf_event_type, features_size=self.embedding_size)
+
+        user_embeddings, client_id_to_idx_mapping = self.matrix_fact_calculator.compute_features_for_all_users(all_sku_events)
+        # Process each client
+        for client_id in tqdm(self._relevant_client_ids):
+            idx = client_id_to_idx_mapping.get(client_id)
+            if idx is not None:
+                # Get the embedding for this client
+                features = user_embeddings[idx]
+            else:
+                # If client_id not found, use zero embedding
+                features = np.zeros(self.embedding_size, dtype=EMBEDDINGS_DTYPE)
+            self._update_features(
+                event_type=mf_event_type,
+                client_id=client_id,
+                features=features,
+            )
 
 
 # Add logger if not already present at the top of the file

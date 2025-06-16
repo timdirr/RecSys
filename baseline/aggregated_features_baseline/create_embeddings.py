@@ -10,12 +10,14 @@ import torch
 from baseline.aggregated_features_baseline.autoencoder import EmbeddingsAutoencoder
 from baseline.aggregated_features_baseline.constants import (
     EVENT_TYPE_TO_COLUMNS,
+    EventTypes,
 )
 from data_utils.utils import (
     load_with_properties,
 )
 from data_utils.data_dir import DataDir
 from baseline.aggregated_features_baseline.features_aggregator import (
+    EnhancedFeaturesAggregator,
     FeaturesAggregator,
 )
 
@@ -50,11 +52,12 @@ def create_embeddings(
     num_days: List[int],
     top_n: int,
     relevant_client_ids: np.ndarray,
-    filter_relevant_clients: bool = True,
     use_autoencoder_latent: bool = False,
     use_autoencoder_full: bool = False,
     autencoder_hidden_dim: int = 1024,
     autoencoder_model_path: str = None,
+    use_matrix_factorization: bool = False,
+    embedding_size: int = 128,
     test_mode: bool = False,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
@@ -76,6 +79,9 @@ def create_embeddings(
         Tuple[np.ndarray, np.ndarray] : generated feature matrix and the list of all
         clients in two np.ndarray's.
     """
+
+    model = None
+
     if use_autoencoder_latent or autoencoder_model_path:
         model = EmbeddingsAutoencoder(hidden_dim=autencoder_hidden_dim)
         if autoencoder_model_path is None:
@@ -83,28 +89,39 @@ def create_embeddings(
         logger.info("Loading autoencoder model from %s", autoencoder_model_path)
         model.load_state_dict(torch.load(autoencoder_model_path, map_location='cuda' if torch.cuda.is_available() else 'cpu'))
 
-    aggregator = FeaturesAggregator(
-        num_days=num_days,
-        top_n=top_n,
-        relevant_client_ids=relevant_client_ids,
-    )
+    if use_matrix_factorization:
+        logger.info("Using enhanced features with matrix factorization")
+        aggregator = EnhancedFeaturesAggregator(
+            num_days=num_days,
+            top_n=top_n,
+            relevant_client_ids=relevant_client_ids,
+            embedding_size=embedding_size,
+        )
+    # else will use standard features aggregation
+    else:
+        aggregator = FeaturesAggregator(
+            num_days=num_days,
+            top_n=top_n,
+            relevant_client_ids=relevant_client_ids,
+        )
+
     for event_type in EVENT_TYPE_TO_COLUMNS.keys():  # This defines the primary event types to process
         logger.info("Generating features for %s event type", event_type.value)
         logger.info("Loading data...")
-
-        # Attempt to load data for the event type
-        try:
-            event_df = load_with_properties(data_dir=data_dir, event_type=event_type.value)
-            if event_df.empty:
-                logger.warning(f"No data found for event type {event_type.value}. Skipping feature generation for this type.")
-                continue  # Skip to the next event type if no data
-            event_df["timestamp"] = pd.to_datetime(event_df.timestamp)
-        except FileNotFoundError:
-            logger.warning(f"File not found for event type {event_type.value}. Skipping feature generation for this type.")
-            continue  # Skip to the next event type if file not found
-        except Exception as e:
-            logger.error(f"Error loading data for {event_type.value}: {e}. Skipping feature generation for this type.")
-            continue
+        if event_type != EventTypes.MATRIX_FACTORIZATION:
+            # Attempt to load data for the event type
+            try:
+                event_df = load_with_properties(data_dir=data_dir, event_type=event_type.value)
+                if event_df.empty:
+                    logger.warning(f"No data found for event type {event_type.value}. Skipping feature generation for this type.")
+                    continue  # Skip to the next event type if no data
+                event_df["timestamp"] = pd.to_datetime(event_df.timestamp)
+            except FileNotFoundError:
+                logger.warning(f"File not found for event type {event_type.value}. Skipping feature generation for this type.")
+                continue  # Skip to the next event type if file not found
+            except Exception as e:
+                logger.error(f"Error loading data for {event_type.value}: {e}. Skipping feature generation for this type.")
+                continue
 
         logger.info("Generating features for %s...", event_type.value)
         # The columns passed here are primarily for the StatsFeaturesCalculator part within generate_features.
@@ -115,11 +132,13 @@ def create_embeddings(
             client_id_column="client_id",
             df=event_df,
             columns=EVENT_TYPE_TO_COLUMNS[event_type],  # These are for StatsFeatures primarily
-            filter_relevant_clients=filter_relevant_clients,
         )
 
+    if use_matrix_factorization:
+        aggregator.generate_matrix_factorization_embeddings()
+
     logger.info("Merging features into embeddings")
-    client_ids, embeddings = aggregator.merge_features(filter_relevant_clients, use_autoencoder_full, use_autoencoder_latent, model)
+    client_ids, embeddings = aggregator.merge_features(use_autoencoder_full, use_autoencoder_latent, model)
     return client_ids, embeddings
 
 
@@ -149,6 +168,17 @@ def get_parser() -> argparse.ArgumentParser:
         type=int,
         default=10,
         help="Number of top column values to consider in feature generation",
+    )
+    parser.add_argument(
+        "--use-matrix-factorization",
+        action="store_true",
+        help="Use matrix factorization for enhancing embeddings"
+    )
+    parser.add_argument(
+        "--embedding-size",
+        type=int,
+        default=128,
+        help="Size of matrix factorization embeddings"
     )
     parser.add_argument(
         "--filter-relevant-clients",
@@ -203,25 +233,19 @@ def main(params):
         num_days=params.num_days,
         top_n=params.top_n,
         relevant_client_ids=relevant_client_ids,
-        filter_relevant_clients=params.filter_relevant_clients,  # Set to True to filter only relevant clients
         use_autoencoder_latent=params.use_autoencoder_latent,
         use_autoencoder_full=params.use_autoencoder_full,
         autencoder_hidden_dim=params.autoencoder_hidden_dim,
-        autoencoder_model_path=params.autoencoder_model_path
+        autoencoder_model_path=params.autoencoder_model_path,
+        use_matrix_factorization=params.use_matrix_factorization,
+        embedding_size=params.embedding_size,
     )
     if not params.test_mode:
-        if not params.filter_relevant_clients:
-            save_embeddings(
-                client_ids=client_ids,
-                embeddings=embeddings,
-                embeddings_dir=os.path.join("autoencoder", embeddings_dir)
-            )
-        else:
-            save_embeddings(
-                client_ids=client_ids,
-                embeddings=embeddings,
-                embeddings_dir=embeddings_dir,
-            )
+        save_embeddings(
+            client_ids=client_ids,
+            embeddings=embeddings,
+            embeddings_dir=embeddings_dir
+        )
 
 
 if __name__ == "__main__":
