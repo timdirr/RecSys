@@ -1,5 +1,12 @@
 # Getting started
 
+Run the shell file 'run.sh' to set up the environment and run our embedding pipeline.
+
+```bash
+bash run.sh
+```
+
+
 ## Create conda environment:
 
 ```
