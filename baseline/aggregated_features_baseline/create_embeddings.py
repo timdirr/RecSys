@@ -17,7 +17,6 @@ from data_utils.utils import (
 from data_utils.data_dir import DataDir
 from baseline.aggregated_features_baseline.features_aggregator import (
     FeaturesAggregator,
-    EnhancedFeaturesAggregator,
 )
 
 logging.basicConfig()
@@ -51,13 +50,12 @@ def create_embeddings(
     num_days: List[int],
     top_n: int,
     relevant_client_ids: np.ndarray,
+    filter_relevant_clients: bool = True,
     use_autoencoder_latent: bool = False,
     use_autoencoder_full: bool = False,
     autencoder_hidden_dim: int = 1024,
     autoencoder_model_path: str = None,
     test_mode: bool = False,
-    use_matrix_factorization: bool = False,
-    embedding_size: int = 128,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Generate and merge user representation embeddings for specified event types.
@@ -73,15 +71,11 @@ def create_embeddings(
         from defined period.
         top_n (int): Number of columns' top values to consider for aggregating events for StatsFeatures.
         relevant_client_ids (np.ndarray): Array of client IDs to generate embeddings for.
-        use_matrix_factorization (bool): Whether to use enhanced features with matrix factorization.
-        embedding_size (int): Size of matrix factorization embeddings.
-
 
     Returns:
         Tuple[np.ndarray, np.ndarray] : generated feature matrix and the list of all
         clients in two np.ndarray's.
     """
-    model = None
     if use_autoencoder_latent or autoencoder_model_path:
         model = EmbeddingsAutoencoder(hidden_dim=autencoder_hidden_dim)
         if autoencoder_model_path is None:
@@ -89,28 +83,12 @@ def create_embeddings(
         logger.info("Loading autoencoder model from %s", autoencoder_model_path)
         model.load_state_dict(torch.load(autoencoder_model_path, map_location='cuda' if torch.cuda.is_available() else 'cpu'))
 
-    # will use enhanced features with matrix factorization if specified
-    if use_matrix_factorization:
-        logger.info("Using enhanced features with matrix factorization")
-        aggregator = EnhancedFeaturesAggregator(
-            num_days=num_days,
-            top_n=top_n,
-            relevant_client_ids=relevant_client_ids,
-            embedding_size=embedding_size,
-        )
-    # else will use standard features aggregation
-    else:
-        aggregator = FeaturesAggregator(
-            num_days=num_days,
-            top_n=top_n,
-            relevant_client_ids=relevant_client_ids,
-        )
-
+    aggregator = FeaturesAggregator(
+        num_days=num_days,
+        top_n=top_n,
+        relevant_client_ids=relevant_client_ids,
+    )
     for event_type in EVENT_TYPE_TO_COLUMNS.keys():  # This defines the primary event types to process
-        if event_type == "matrix_factorization":
-            # Skip matrix factorization event type as it is not a real event type / saved file
-            continue
-
         logger.info("Generating features for %s event type", event_type.value)
         logger.info("Loading data...")
 
@@ -137,13 +115,11 @@ def create_embeddings(
             client_id_column="client_id",
             df=event_df,
             columns=EVENT_TYPE_TO_COLUMNS[event_type],  # These are for StatsFeatures primarily
+            filter_relevant_clients=filter_relevant_clients,
         )
 
-    if use_matrix_factorization:
-        aggregator.generate_matrix_factorization_embeddings()
-
     logger.info("Merging features into embeddings")
-    client_ids, embeddings = aggregator.merge_features(use_autoencoder_full, use_autoencoder_latent, model)
+    client_ids, embeddings = aggregator.merge_features(filter_relevant_clients, use_autoencoder_full, use_autoencoder_latent, model)
     return client_ids, embeddings
 
 
@@ -210,17 +186,6 @@ def get_parser() -> argparse.ArgumentParser:
         default=False,
         help="If True, the script will run in test mode and will not save the embeddings. It will only use the first 1000 relevant clients.",
     )
-    parser.add_argument(
-        "--use-matrix-factorization",
-        action="store_true",
-        help="Use matrix factorization for enhancing embeddings"
-    )
-    parser.add_argument(
-        "--embedding-size",
-        type=int,
-        default=128,
-        help="Size of matrix factorization embeddings"
-    )
     return parser
 
 
@@ -238,19 +203,25 @@ def main(params):
         num_days=params.num_days,
         top_n=params.top_n,
         relevant_client_ids=relevant_client_ids,
-        use_matrix_factorization=params.use_matrix_factorization,
-        embedding_size=params.embedding_size,
+        filter_relevant_clients=params.filter_relevant_clients,  # Set to True to filter only relevant clients
         use_autoencoder_latent=params.use_autoencoder_latent,
         use_autoencoder_full=params.use_autoencoder_full,
         autencoder_hidden_dim=params.autoencoder_hidden_dim,
         autoencoder_model_path=params.autoencoder_model_path
     )
     if not params.test_mode:
-        save_embeddings(
-            client_ids=client_ids,
-            embeddings=embeddings,
-            embeddings_dir=embeddings_dir,
-        )
+        if not params.filter_relevant_clients:
+            save_embeddings(
+                client_ids=client_ids,
+                embeddings=embeddings,
+                embeddings_dir=os.path.join("autoencoder", embeddings_dir)
+            )
+        else:
+            save_embeddings(
+                client_ids=client_ids,
+                embeddings=embeddings,
+                embeddings_dir=embeddings_dir,
+            )
 
 
 if __name__ == "__main__":
