@@ -1,4 +1,5 @@
 import os
+import argparse
 import numpy as np
 import torch
 from tqdm import tqdm
@@ -161,17 +162,73 @@ def perform_grid_search(feature_dim, data_path, base_num_epochs, device, batch_s
     else:
         print("No best model found from grid search. Check individual train_autoencoder runs.")
 
+def enhance_embeddings(data_path, output_path):
+    """
+    Load existing embeddings, train an autoencoder, and then use the encoder
+    to create new, enhanced embeddings.
+    """
+    print(f"Loading embeddings from {data_path}...")
+    try:
+        data = np.load(data_path)
+    except FileNotFoundError:
+        print(f"Error: The file {data_path} was not found.")
+        return
+
+    feature_dim = data.shape[1]
+    print(f"Embeddings loaded. Feature dimension is {feature_dim}.")
+
+    # Define model and training parameters
+    model = EmbeddingsAutoencoder(feature_dim=feature_dim, dropout_rate=0.0, hidden_dim=512)
+    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    
+    print("Starting training to enhance embeddings...")
+    _, best_model_state = train_autoencoder(
+        model,
+        data_path,
+        num_epochs=1,
+        lr=1e-4,
+        device=device,
+        batch_size=512
+    )
+
+    if best_model_state:
+        print("Training complete. Generating enhanced embeddings...")
+        model.load_state_dict(best_model_state)
+        model.to(device)
+        model.eval()
+
+        data_tensor = torch.from_numpy(data.astype(np.float32))
+        dataloader = torch.utils.data.DataLoader(data_tensor.to(device), batch_size=512, shuffle=False)
+        
+        enhanced_embeddings_list = []
+        with torch.no_grad():
+            for batch in tqdm(dataloader, desc="Generating new embeddings"):
+                _, z = model(batch)
+                enhanced_embeddings_list.append(z.cpu().numpy())
+        
+        enhanced_embeddings = np.vstack(enhanced_embeddings_list)
+        
+        output_dir = os.path.dirname(output_path)
+        if output_dir and not os.path.exists(output_dir):
+            os.makedirs(output_dir)
+
+        np.save(output_path, enhanced_embeddings.astype(np.float16))
+        print(f"Enhanced embeddings of shape {enhanced_embeddings.shape} saved to {output_path}")
+    else:
+        print("Could not generate enhanced embeddings because training did not return a model state.")
+
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Train an autoencoder for embeddings or perform grid search.")
+    parser.add_argument("--embeddings-dir", type=str, default="embeddings", help="Directory for embeddings.")
+    parser.add_argument("--output-dir", type=str, default="embeddings_autoencoder_output", help="Directory for output of new embeddings.")
+    parser.add_argument('--grid-search', action='store_true', help='Perform hyperparameter grid search.')
+    args = parser.parse_args()
 
-    use_grid_search = True
-    if use_grid_search:
-        perform_grid_search(feature_dim=428, data_path=os.path.join("embeddings", "embeddings.npy"),
+    data_path = os.path.join(args.embeddings_dir, "embeddings.npy")
+    if args.grid_search:
+        perform_grid_search(feature_dim=428, data_path=data_path,
                             base_num_epochs=1000, device='cuda' if torch.cuda.is_available() else 'cpu', batch_size=512)
     else:
-        model = EmbeddingsAutoencoder(feature_dim=428, dropout_rate=0.0, hidden_dim=512)
-        # Assuming 'data.npy' is the path to your training data
-        data_path = "data.npy"
-        best_loss, best_model = train_autoencoder(model, os.path.join("embeddings", "embeddings.npy"), num_epochs=1000, lr=1e-3,
-                                                  device='cuda' if torch.cuda.is_available() else 'cpu', batch_size=2048)
-        save_model(best_model, "best_autoencoder.pth")
+        output_path = os.path.join(args.output_dir, "embeddings.npy")
+        enhance_embeddings(data_path=data_path, output_path=output_path)
