@@ -12,14 +12,14 @@ class EmbeddingsAutoencoder(nn.Module):
         super(EmbeddingsAutoencoder, self).__init__()
         self.encoder = nn.Sequential(
             nn.Dropout(dropout_rate),
-            nn.Linear(feature_dim, hidden_dim//2),
+            nn.Linear(feature_dim, (hidden_dim + feature_dim)//2),
             nn.ReLU(),
-            nn.Linear(hidden_dim//2, hidden_dim),  # Embeddings (latent space)
+            nn.Linear((hidden_dim + feature_dim)//2, hidden_dim),  # Embeddings (latent space)
         )
         self.decoder = nn.Sequential(
-            nn.Linear(hidden_dim, hidden_dim//2),
+            nn.Linear(hidden_dim, (hidden_dim + feature_dim)//2),
             nn.ReLU(),
-            nn.Linear(hidden_dim//2, feature_dim),
+            nn.Linear((hidden_dim + feature_dim)//2, feature_dim),
         )
 
     def forward(self, x):
