@@ -8,3 +8,4 @@ embeddings_submission/
 savefiles/
 client_idx_map.pkl
 interaction_matrix.npz
+submission/
