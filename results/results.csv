@@ -1,14 +1,20 @@
-churn: 
+﻿churn: 
 Epoch 1 val_auroc: 0.821
-Epoch 2  val_auroc: 0.823
+Epoch 2 val_auroc: 0.823
 Epoch 3 val_auroc: 0.826
 
 category:
-Epoch 1 val_auroc: 0.584 val_diversity: 0.827 val_novelty: 0.959 
-Epoch 2 val_auroc: 0.590 val_diversity: 0.861 val_novelty: 0.938 
-Epoch 3 val_auroc: 0.597 val_diversity: 0.877 val_novelty: 0.930
+Epoch 1 val_auroc: 0.584 val_diversity: 0.827
+val_novelty: 0.959 
+Epoch 2 val_auroc: 0.590 val_diversity: 0.861 
+val_novelty: 0.938 
+Epoch 3 val_auroc: 0.597 val_diversity: 0.877 
+val_novelty: 0.930
 
 sku:
-Epoch 1 val_auroc: 0.609 val_diversity: 0.973 val_novelty: 1.000 
-Epoch 2 val_auroc: 0.610 val_diversity: 0.674 val_novelty: 0.999
-Epoch 3 val_auroc: 0.648 val_diversity: 0.683 val_novelty: 0.999
+Epoch 1 val_auroc: 0.609 val_diversity: 0.973
+val_novelty: 1.000 
+Epoch 2 val_auroc: 0.610 val_diversity: 0.674 
+val_novelty: 0.999
+Epoch 3 val_auroc: 0.648 val_diversity: 0.683 
+val_novelty: 0.999
