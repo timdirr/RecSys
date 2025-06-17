@@ -2,4 +2,5 @@
 - [ ] check run.sh for correctness
 - [ ] embedding files are uploaded to jupyterhub, but might need to be updated (depending on which embeddings perform the best)
 - [ ] code comments?
+- [ ] check if Readme contains all necessary information
 - [ ] remove TODO (final as last commit !!!!!!!!!!!!!!!!!!!!!!!!!!!!)
