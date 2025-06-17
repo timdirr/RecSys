@@ -13,7 +13,14 @@ Usage: $0 \
   [--num-days d1 d2 ...] \
   [--top-n N] \
   [--use-matrix-factorization] \
-  [--embedding-size SIZE]
+  [--embedding-size SIZE] \
+  [--autoencoder-hidden-dim N] \
+  [--refined-embeddings-dir <path>] \
+  [--train-tasks t1 t2 ...] \
+  [--log-name NAME] \
+  [--accelerator gpu|cpu] \
+  [--devices D] \
+  [--disable-relevant-clients-check]
 
 Example:
   $0 --data-dir data \\
@@ -21,33 +28,63 @@ Example:
      --num-days 1 7 30 \\
      --top-n 10 \\
      --use-matrix-factorization \\
-     --embedding-size 128
+     --embedding-size 128 \\
+     --autoencoder-hidden-dim 1024 \\
+     --refined-embeddings-dir embeddings_refined \\
+     --train-tasks churn propensity_category propensity_sku \\
+     --log-name baseline-test \\
+     --accelerator gpu \\
+     --devices 0 \\
+     --disable-relevant-clients-check
 EOF
   exit 1
 }
 
-# defaults
+# defaults - allow running without any args
+DATA_DIR="data"
+EMB_DIR="embeddings"
 NUM_DAYS=(1 7 30)
 TOP_N=10
 USE_MF=false
 EMB_SIZE=128
+HIDDEN_DIM=1024
+REFINED_DIR=""
+TRAIN_TASKS=(churn propensity_category propensity_sku)
+LOG_NAME="baseline-test"
+ACCELERATOR="gpu"
+DEVICES=0
+DISABLE_RELEVANT_CHECK=false
 
-# parse args
-if [ $# -eq 0 ]; then usage; fi
+# parse args (any flags will override defaults)
 while [[ $# -gt 0 ]]; do
   case $1 in
     --data-dir)        DATA_DIR=$2; shift 2;;
     --embeddings-dir)  EMB_DIR=$2;  shift 2;;
     --num-days)        shift; NUM_DAYS=(); 
-                       while [[ $1 != --* && $# -gt 0 ]]; do NUM_DAYS+=($1); shift; done;;
+                       while [[ $# -gt 0 && $1 != --* ]]; do NUM_DAYS+=($1); shift; done;;
     --top-n)           TOP_N=$2;    shift 2;;
     --use-matrix-factorization)
                        USE_MF=true; shift;;
     --embedding-size)  EMB_SIZE=$2; shift 2;;
+    --autoencoder-hidden-dim)
+                       HIDDEN_DIM=$2; shift 2;;
+    --refined-embeddings-dir)
+                       REFINED_DIR=$2; shift 2;;
+    --train-tasks)     shift; TRAIN_TASKS=(); 
+                       while [[ $# -gt 0 && $1 != --* ]]; do TRAIN_TASKS+=($1); shift; done;;
+    --log-name)        LOG_NAME=$2; shift 2;;
+    --accelerator)     ACCELERATOR=$2; shift 2;;
+    --devices)         DEVICES=$2; shift 2;;
+    --disable-relevant-clients-check)
+                       DISABLE_RELEVANT_CHECK=true; shift;;
     *)                 usage;;
   esac
 done
-[[ -z "${DATA_DIR:-}" || -z "${EMB_DIR:-}" ]] && usage
+
+# default refined dir if not set
+if [[ -z "$REFINED_DIR" ]]; then
+  REFINED_DIR="${EMB_DIR}_refined"
+fi
 
 # 1) create & activate conda env
 echo "Setting up conda env: $ENV_NAME"
@@ -62,7 +99,6 @@ echo "Installing dependencies from $REQ_FILE"
 pip install --upgrade pip
 pip install -r $REQ_FILE
 
-
 # 3) split the data
 echo "Splitting dataset"
 python -m data_utils.split_data --challenge-data-dir "$DATA_DIR"
@@ -73,7 +109,7 @@ echo "Generating embeddings"
 ND_ARGS=""
 for d in "${NUM_DAYS[@]}"; do ND_ARGS+=" $d"; done
 
-python -m baseline.aggregated_features_baseline.create_embeddings \
+python -m models.create_embeddings \
   --data-dir "$DATA_DIR" \
   --embeddings-dir "$EMB_DIR" \
   --num-days $ND_ARGS \
@@ -83,8 +119,16 @@ python -m baseline.aggregated_features_baseline.create_embeddings \
 
 echo "Embeddings saved to $EMB_DIR"
 
-# 5) run validator
+# 5) refine embeddings with autoencoder
+echo "Refining embeddings with autoencoder (hidden_dim=$HIDDEN_DIM)"
+python -m models.autoencoder \
+  --embeddings-dir "$EMB_DIR" \
+  --output-dir "$REFINED_DIR" \
+  --hidden-dim $HIDDEN_DIM
+echo "Refined embeddings saved to $REFINED_DIR"
+
+# 6) run validator
 echo "Running validator"
 python -m validator.run \
-    --data-dir "$DATA_DIR" \
-    --embeddings-dir "$EMB_DIR"
+  --data-dir "$DATA_DIR" \
+  --embeddings-dir "$REFINED_DIR"
