@@ -57,13 +57,12 @@ def save_model(state_dict, path):
     print(f"Model saved to {path}")
 
 
-def train_autoencoder(model, data_path, num_epochs=10, lr=1e-3, device='cuda', patience=20, batch_size=32):
+def train_autoencoder(model, data_path, num_epochs=10, lr=1e-3, device='cuda', patience=40, batch_size=32, criterion=nn.MSELoss()):
     print(device)
     model.to(device)
     train_dataloader, val_dataloader = get_dataloaders(data_path, batch_size=batch_size, device=device)
 
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
-    criterion = nn.MSELoss()
 
     best_loss = float('inf')
     patience_counter = 0
@@ -119,9 +118,9 @@ def train_autoencoder(model, data_path, num_epochs=10, lr=1e-3, device='cuda', p
 
 
 def perform_grid_search(feature_dim, data_path, base_num_epochs, device, batch_size=32):
-    dropout_rates = [0.0]
+    dropout_rates = [0.0, 0.1, 0.2]
     learning_rates = [1e-4]
-    hidden_dims = [512]
+    hidden_dims = [256, 512, 1024]
 
     overall_best_val_loss = float('inf')
     best_hyperparameters = {}
@@ -162,7 +161,8 @@ def perform_grid_search(feature_dim, data_path, base_num_epochs, device, batch_s
     else:
         print("No best model found from grid search. Check individual train_autoencoder runs.")
 
-def enhance_embeddings(data_path, output_path):
+
+def enhance_embeddings(data_path, output_path, hidden_dim=512):
     """
     Load existing embeddings, train an autoencoder, and then use the encoder
     to create new, enhanced embeddings.
@@ -178,14 +178,14 @@ def enhance_embeddings(data_path, output_path):
     print(f"Embeddings loaded. Feature dimension is {feature_dim}.")
 
     # Define model and training parameters
-    model = EmbeddingsAutoencoder(feature_dim=feature_dim, dropout_rate=0.0, hidden_dim=512)
+    model = EmbeddingsAutoencoder(feature_dim=feature_dim, dropout_rate=0.0, hidden_dim=hidden_dim)
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
-    
+
     print("Starting training to enhance embeddings...")
     _, best_model_state = train_autoencoder(
         model,
         data_path,
-        num_epochs=1,
+        num_epochs=1000,
         lr=1e-4,
         device=device,
         batch_size=512
@@ -199,15 +199,15 @@ def enhance_embeddings(data_path, output_path):
 
         data_tensor = torch.from_numpy(data.astype(np.float32))
         dataloader = torch.utils.data.DataLoader(data_tensor.to(device), batch_size=512, shuffle=False)
-        
+
         enhanced_embeddings_list = []
         with torch.no_grad():
             for batch in tqdm(dataloader, desc="Generating new embeddings"):
                 _, z = model(batch)
                 enhanced_embeddings_list.append(z.cpu().numpy())
-        
+
         enhanced_embeddings = np.vstack(enhanced_embeddings_list)
-        
+
         output_dir = os.path.dirname(output_path)
         if output_dir and not os.path.exists(output_dir):
             os.makedirs(output_dir)
@@ -223,6 +223,7 @@ if __name__ == "__main__":
     parser.add_argument("--embeddings-dir", type=str, default="embeddings", help="Directory for embeddings.")
     parser.add_argument("--output-dir", type=str, default="embeddings_autoencoder_output", help="Directory for output of new embeddings.")
     parser.add_argument('--grid-search', action='store_true', help='Perform hyperparameter grid search.')
+    parser.add_argument('--hidden-dim', type=int, default=512, help='Hidden dimension for the autoencoder. Used if not performing grid search.')
     args = parser.parse_args()
 
     data_path = os.path.join(args.embeddings_dir, "embeddings.npy")
@@ -231,4 +232,4 @@ if __name__ == "__main__":
                             base_num_epochs=1000, device='cuda' if torch.cuda.is_available() else 'cpu', batch_size=512)
     else:
         output_path = os.path.join(args.output_dir, "embeddings.npy")
-        enhance_embeddings(data_path=data_path, output_path=output_path)
+        enhance_embeddings(data_path=data_path, output_path=output_path, hidden_dim=args.hidden_dim)

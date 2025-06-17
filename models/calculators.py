@@ -12,7 +12,7 @@ from abc import ABC, abstractmethod, abstractproperty
 from datetime import timedelta
 from typing import List, Tuple
 
-from baseline.aggregated_features_baseline.constants import (
+from models.constants import (
     EMBEDDINGS_DTYPE,
 )
 
@@ -424,7 +424,7 @@ class MatrixFactorizationCalculator(Calculator):
     Calculator class for computing user embeddings through matrix factorization.
     """
 
-    def __init__(self, embedding_size=128, regularization=0.001, learning_rate=0.06, iterations=1, patience=3, min_delta=1e-4, batch_size=10000):
+    def __init__(self, embedding_size=128, regularization=0.001, learning_rate=0.06, iterations=1000, patience=4, min_delta=1e-4, batch_size=10000):
         self.embedding_size = embedding_size
         self.reg = regularization
         self.lr = learning_rate

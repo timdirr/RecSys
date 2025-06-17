@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import torch
 from tqdm import tqdm
-from baseline.aggregated_features_baseline.autoencoder import EmbeddingsAutoencoder
-from baseline.aggregated_features_baseline.calculators import (
+from models.autoencoder import EmbeddingsAutoencoder
+from models.calculators import (
     Calculator,
     StatsFeaturesCalculator,
     QueryFeaturesCalculator,
@@ -13,7 +13,7 @@ from baseline.aggregated_features_baseline.calculators import (
     MonetaryFeaturesCalculator,  # Added
     DiversityFeaturesCalculator  # Added
 )
-from baseline.aggregated_features_baseline.constants import (
+from models.constants import (
     EventTypes,
     EVENT_TYPE_TO_COLUMNS,
     QUERY_COLUMN,

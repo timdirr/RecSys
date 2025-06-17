@@ -7,8 +7,8 @@ import pandas as pd
 import numpy as np
 import torch
 
-from baseline.aggregated_features_baseline.autoencoder import EmbeddingsAutoencoder
-from baseline.aggregated_features_baseline.constants import (
+from models.autoencoder import EmbeddingsAutoencoder
+from models.constants import (
     EVENT_TYPE_TO_COLUMNS,
     EventTypes,
 )
@@ -16,7 +16,7 @@ from data_utils.utils import (
     load_with_properties,
 )
 from data_utils.data_dir import DataDir
-from baseline.aggregated_features_baseline.features_aggregator import (
+from models.features_aggregator import (
     EnhancedFeaturesAggregator,
     FeaturesAggregator,
 )
