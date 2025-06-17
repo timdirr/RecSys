@@ -1,0 +1,5 @@
+- [ ] final as last commit !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+- [ ] check run.sh for correctness
+- [ ] embedding files are uploaded to jupyterhub, but might need to be updated (depending on which embeddings perform the best)
+- [ ] code comments?
+- [ ] remove TODO (final as last commit !!!!!!!!!!!!!!!!!!!!!!!!!!!!)

@@ -1,3 +1,5 @@
+## IMPORTANT: OUR EMBEDDINGS ARE NOT TO JUPYTERHUB IN THE GROUP FOLDER ("/groups/194.035-2025S/Group_41/submission")
+
 # Getting started
 
 # Run the shell file 'run.sh' to set up the environment and run our embedding pipeline.
@@ -16,10 +18,10 @@ conda create -n RecSys python=3.12
 conda activate RecSys
 ```
 
-## Install the required packages:
+## Install the required packages (you can also use the `requirements.txt` file):
 
 ```bash
-pip install numpy pandas pytorch_lightning torchmetrics tqdm neptune rich pyarrow
+pip install numpy pandas pytorch_lightning torchmetrics tqdm neptune rich pyarrow scipy neptune-client
 ```
 
 Depending on your system, install pytorch with or without CUDA:
