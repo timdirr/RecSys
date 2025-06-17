@@ -41,7 +41,7 @@ EOF
 }
 
 # defaults - allow running without any args
-DATA_DIR="data"
+DATA_DIR="shared/194.035-2025S/data/group_project/data_new"
 EMB_DIR="embeddings"
 NUM_DAYS=(1 7 30)
 TOP_N=10
