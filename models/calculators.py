@@ -73,10 +73,10 @@ def create_interaction_matrix(events_df, client_ids, item_ids, event_type_weight
     # Default weights if none provided
     if event_type_weight is None:
         event_type_weight = {
-            'product_buy': 1.0,       # Strongest signal
-            'add_to_cart': 0.5,       # Medium signal
-            'remove_from_cart': -0.3,  # Negative signal
-            'page_visit': 0.2         # Weakest signal
+            'product_buy': 1.0,       
+            'add_to_cart': 0.5,      
+            'remove_from_cart': -0.3,  
+            'page_visit': 0.2        
         }
 
     # Map IDs to indices
@@ -85,6 +85,7 @@ def create_interaction_matrix(events_df, client_ids, item_ids, event_type_weight
 
     rows, cols, data = [], [], []
     logger.info("Creating interaction matrix...")
+
     # Fill matrix with weighted interactions
     for event_type, weight in event_type_weight.items():
         event_data = events_df[events_df['event_type'] == event_type]
@@ -95,7 +96,9 @@ def create_interaction_matrix(events_df, client_ids, item_ids, event_type_weight
                 rows.append(u)
                 cols.append(i)
                 data.append(weight)
+
     logger.info(f"Interaction matrix created with {len(data)} interactions.")
+
     # Create sparse interaction matrix
     interaction_matrix = sp.coo_matrix((data, (rows, cols)),
                                        shape=(len(client_ids), len(item_ids))).tocsr()
@@ -160,10 +163,7 @@ class QueryFeaturesCalculator(Calculator):
 
         # Filter out potential NaNs or empty strings before parsing
         valid_queries = events[self.query_column].dropna()
-        # Assuming parse_to_array handles '[]' or other non-vector strings by raising error,
-        # or they are filtered before this stage.
-        # Add more robust filtering if needed, e.g. valid_queries = valid_queries[valid_queries.apply(lambda x: isinstance(x, str) and x.startswith('[') and x.endswith(']'))]
-
+        
         if valid_queries.empty:
             return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
 
@@ -178,8 +178,7 @@ class QueryFeaturesCalculator(Calculator):
                 ],
                 axis=0,
             )
-        except ValueError:  # If parse_to_array fails for any entry
-            # Log this event or handle more gracefully
+        except ValueError:  
             return np.zeros(self.features_size, dtype=EMBEDDINGS_DTYPE)
 
         # Overall features
@@ -341,7 +340,6 @@ class StatsFeaturesCalculator(Calculator):
         return size
 
     def compute_features(self, events: pd.DataFrame) -> np.ndarray:
-        # Handle case where calculator might be initialized but no relevant columns or unique values found
         if not self._columns or not self._unique_values:
             # Only overall event count if no columns to process based on unique values
             if events.empty:
@@ -349,13 +347,7 @@ class StatsFeaturesCalculator(Calculator):
             else:
                 return np.array([events.shape[0]], dtype=EMBEDDINGS_DTYPE)
 
-        # If features_size would be 1 (only overall count), initialize accordingly
-        # This check is important if self._columns is empty or no unique values were found for any column.
-        # The self.features_size property should reflect this.
-        # For robustness, compute expected size here if it's simpler.
-
         # Initialize features array based on the dynamic size
-        # This ensures that even if some columns have no unique values, the array is sized correctly.
         _size = 1  # Overall event count
         if self._columns and self._unique_values:
             _size += sum((len(self._unique_values[column])
@@ -373,9 +365,7 @@ class StatsFeaturesCalculator(Calculator):
         pointer = 1
 
         if "timestamp" not in events.columns:
-            # Cannot compute windowed features without timestamps.
             # Only overall count is set. Other features remain zero.
-            # Consider logging a warning.
             return features
 
         timestamps = events["timestamp"].sort_values()
@@ -389,16 +379,8 @@ class StatsFeaturesCalculator(Calculator):
 
             for column in self._columns:
                 if column not in self._unique_values or not hasattr(self._unique_values[column], '__len__') or len(self._unique_values[column]) == 0:
-                    # If column has no unique values defined (e.g. not in top_n or all NaN)
-                    # or if it's not supposed to be processed (e.g. not in self._columns for this calculator)
-                    # The pointer should still advance if this column contributed to features_size.
-                    # The refined _size calculation and features array initialization handles this.
-                    # If len(self._unique_values[column]) was 0, it added 0 to _size for this column's part.
-                    # So, no need to advance pointer here if it didn't contribute to size.
-                    # However, if it did contribute (e.g. empty list in unique_values), then pointer needs to advance by that length (0).
-                    # The pointer logic below assumes that if a column is in self._columns, it has a (possibly empty) entry in self._unique_values.
                     if column in self._unique_values and hasattr(self._unique_values[column], '__len__'):
-                        pointer += len(self._unique_values[column])  # Advance pointer by the number of unique values for this column (even if 0)
+                        pointer += len(self._unique_values[column]) 
                     continue
 
                 current_col_unique_vals = self._unique_values[column]
@@ -446,10 +428,8 @@ class MatrixFactorizationCalculator(Calculator):
         ratings = interaction_matrix.data.astype(np.float32)
         nnz = len(users)
 
-        # Log basic matrix info
         logger.info(f"Starting MF: {n_users}×{n_items} sparse matrix with {nnz} interactions")
 
-        # Use float32 for intermediate calculations (convert to float16 only at the end)
         user_embeddings = np.random.normal(scale=0.01, size=(n_users, self.embedding_size)).astype(np.float32)
         item_embeddings = np.random.normal(scale=0.01, size=(n_items, self.embedding_size)).astype(np.float32)
 
@@ -489,7 +469,6 @@ class MatrixFactorizationCalculator(Calculator):
                     user_embeddings[u] += lr * np.clip(u_grad, -1, 1)
                     item_embeddings[i] += lr * np.clip(i_grad, -1, 1)
 
-            # log average loss for the epoch
             avg_loss = total_loss / nnz
             logger.info(f"Epoch {epoch + 1}/{iters}, Avg Loss: {avg_loss:.4f}")
 
@@ -505,7 +484,6 @@ class MatrixFactorizationCalculator(Calculator):
 
         total = time.time() - start
         logger.info(f"MF done in {total:.1f}s")
-        # Convert back to float16 at the end
         return user_embeddings.astype(EMBEDDINGS_DTYPE), item_embeddings.astype(EMBEDDINGS_DTYPE)
 
     def compute_features_for_all_users(self, events: pd.DataFrame) -> Tuple[np.ndarray, dict]:
